@@ -11,7 +11,7 @@
 
 // ---------- 可调参数 ----------
 const HOLE_RADIUS   = 400;   // 洞完全张开时的半径（像素）
-const DWELL_TIME    = 100;   // 凝视多久（毫秒）才开始开洞
+const DWELL_TIME    = 80;   // 凝视多久（毫秒）才开始开洞
 const FIX_RADIUS    = 150;    // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧）
 const FADE_SPEED    = 0.001; // 移开后洞合上的速度（每帧，越小越慢）
@@ -25,6 +25,7 @@ const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量。2.5 表示�
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻，大面积露出时才明显；1 = 线性
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
 const VOLUME_SMOOTH = 0.05;  // 音量变化的平滑程度，越小越柔和
+const BOOST         = 4;   // 整体放大倍数：1 = 原视频音量，2.5 = 放大到 2.5 倍
 
 // ---------- 全局变量 ----------
 let bg;                 // 背景视频
@@ -45,6 +46,7 @@ const PROBE_W = 64, PROBE_H = 36;
 let revealAmount = 0;   // 0~1，背景被显露的程度
 let currentVolume = 0;
 let audioUnlocked = false;
+let audioCtx, gainNode;  // Web Audio：用来把声音放大到超过原始音量
 
 // 校准
 const CALIB_POINTS = [
@@ -147,14 +149,42 @@ function updateVolume() {
   }
   currentVolume = lerp(currentVolume, target, VOLUME_SMOOTH);
   if (currentVolume < 0.001) currentVolume = 0;
-  bg.volume(currentVolume);
+
+  if (gainNode) {
+    // 视频本身保持满音量，由增益节点控制大小（可以超过 1）
+    gainNode.gain.value = currentVolume * BOOST;
+  } else {
+    bg.volume(currentVolume);
+  }
 }
 
 // 浏览器要求：有声音的播放必须由用户点击/按键触发
 function unlockAudio() {
   if (audioUnlocked) return;
   bg.elt.muted = false;
-  bg.volume(0);
+
+  // 声音路线：视频 → 增益（放大）→ 压缩器（防止破音）→ 扬声器
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaElementSource(bg.elt);
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0;
+
+    const limiter = audioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -6;  // 超过 -6dB 开始压
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+
+    source.connect(gainNode).connect(limiter).connect(audioCtx.destination);
+    audioCtx.resume();
+    bg.volume(1);   // 视频元素保持满音量，大小交给增益节点
+  } catch (e) {
+    console.warn("Web Audio 不可用，退回普通音量控制", e);
+    gainNode = null;
+    bg.volume(0);
+  }
+
   bg.loop();
   audioUnlocked = true;
 }
@@ -388,7 +418,8 @@ function drawDebug() {
   const f = feature ? `${feature.x.toFixed(3)}, ${feature.y.toFixed(3)}` : "—";
   text(`mode: ${useMouse ? "mouse" : "eyes"}   feature: ${f}   holes: ${holes.length}`,
        10, video.height * s + 20);
-  text(`reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   sound: ${audioUnlocked ? "on" : "click to enable"}`,
+  const gainText = gainNode ? gainNode.gain.value.toFixed(2) : "off";
+  text(`reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   gain: ${gainText}   sound: ${audioUnlocked ? "on" : "click to enable"}`,
        10, video.height * s + 38);
 }
 
