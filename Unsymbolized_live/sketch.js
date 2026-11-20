@@ -12,7 +12,7 @@
 // ---------- 可调参数 ----------
 const HOLE_RADIUS   = 400;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;   // 凝视多久（毫秒）才开始开洞
-const FIX_RADIUS    = 150;    // 视线在这个范围内晃动都算"同一次凝视"
+const FIX_RADIUS    = 350;    // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧）
 const FADE_SPEED    = 0.001; // 移开后洞合上的速度（每帧，越小越慢）
 const SMOOTH        = 0.12;  // 视线平滑（0~1，越小越稳但越"迟钝"）
@@ -25,11 +25,20 @@ const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量。2.5 表示�
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻，大面积露出时才明显；1 = 线性
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
 const VOLUME_SMOOTH = 0.05;  // 音量变化的平滑程度，越小越柔和
-const BOOST         = 4;   // 整体放大倍数：1 = 原视频音量，2.5 = 放大到 2.5 倍
+const BOOST         = 8;   // 整体放大倍数：1 = 原视频音量，2.5 = 放大到 2.5 倍
+
+
+// ---------- 高斯泼溅效果 ----------
+const SPLAT_BASE    = 2;   // 整个画面的像素抖动（像素），越大越"柔焦"
+const SPLAT_EDGE    = 7;    // 洞边缘额外的像素泼溅距离（像素），越大边缘越"散"
+const EDGE_DITHER   = 0.6;   // 边缘颗粒化程度：0 = 平滑渐变，1 = 完全颗粒状
+const GRAIN         = 0.02;  // 胶片颗粒强度
+const GRAIN_FPS     = 8;    // 颗粒每秒变化几次（低一点更像胶片）
 
 // ---------- 全局变量 ----------
 let bg;                 // 背景视频
 let maskLayer;          // 黑色遮罩层
+let fx, splatShader;    // WebGL 效果层 + 高斯泼溅着色器
 let video, faceMesh;
 let faces = [];
 let holes = [];         // 所有洞 {x, y, open}，open 0~1 表示张开程度
@@ -69,6 +78,7 @@ function preload() {
 function setup() {
   createCanvas(windowWidth, windowHeight);
   maskLayer = createGraphics(width, height);
+  setupFx();
 
   // 背景视频：先静音循环播放（浏览器允许静音自动播放）
   bg = createVideo(VIDEO_FILE);
@@ -97,8 +107,7 @@ function setup() {
 function draw() {
   background(0);
 
-  // 1. 背景
-  drawCover(bg);
+  // 1. 背景（由第 4 步的着色器连同遮罩一起画出）
 
   // 2. 算出视线落点，判断是否在"凝视"
   updateFixation(updateGaze());
@@ -112,7 +121,7 @@ function draw() {
 
   // 4. 画遮罩并盖在背景上
   drawMask();
-  image(maskLayer, 0, 0);
+  drawSplat();
 
   // 5. 根据显露程度调整音量
   revealAmount = measureReveal();
@@ -433,4 +442,97 @@ function keyPressed() {
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
   maskLayer = createGraphics(width, height);
+  if (fx) fx.remove();
+  setupFx();
+}
+
+// =====================================================
+//  高斯泼溅：露出的画面像素随机散开，洞的边缘呈颗粒状喷溅
+// =====================================================
+const SPLAT_VERT = `
+attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+varying vec2 vUv;
+void main() {
+  vUv = aTexCoord;
+  vec4 p = vec4(aPosition, 1.0);
+  p.xy = p.xy * 2.0 - 1.0;
+  gl_Position = p;
+}`;
+
+const SPLAT_FRAG = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uVideo;
+uniform sampler2D uMask;
+uniform vec2  uRes;        // 画面尺寸（像素）
+uniform vec2  uCover;      // 视频铺满屏幕时显示的比例（等同 cover 裁切）
+uniform float uFrame;      // 颗粒的"帧号"
+uniform float uBase, uEdge, uDither, uGrain;
+
+// 无条纹的随机数（Dave Hoskins "hash without sine"）
+float hash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+// 高斯分布的随机偏移（Box-Muller）
+vec2 gauss(vec2 p) {
+  float r = sqrt(-2.0 * log(max(hash(p), 1e-4)));
+  float a = 6.2831853 * hash(p + 17.17);
+  return r * vec2(cos(a), sin(a));
+}
+vec3 video(vec2 uv) {
+  return texture2D(uVideo, (uv - 0.5) * uCover + 0.5).rgb;
+}
+
+void main() {
+  vec2 uv = vec2(vUv.x, 1.0 - vUv.y);         // WebGL 的 y 轴朝上，翻转成屏幕方向
+  float m = 1.0 - texture2D(uMask, uv).a;     // 显露程度 0~1
+  if (m < 0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+
+  vec2 seed = floor(uv * uRes) + uFrame * vec2(37.0, 17.0);
+  float sigma = uBase + uEdge * (1.0 - m);     // 越靠边缘，泼溅越远
+  vec3 col = 0.5 * (video(uv + gauss(seed) * sigma / uRes) +
+                    video(uv + gauss(seed + 7.3) * sigma / uRes));
+
+  // 边缘颗粒化：用随机阈值把渐变"打散"成喷雾状
+  float a = mix(m, step(hash(seed + 3.1), m), uDither);
+
+  col += (hash(seed + 9.1) - 0.5) * uGrain;    // 胶片颗粒
+  gl_FragColor = vec4(col * a, 1.0);
+}`;
+
+function setupFx() {
+  try {
+    fx = createGraphics(width, height, WEBGL);
+    fx.pixelDensity(1);   // 效果本身是颗粒感的，用 1 倍像素更省性能
+    fx.noStroke();
+    splatShader = fx.createShader(SPLAT_VERT, SPLAT_FRAG);
+  } catch (e) {
+    console.warn("WebGL 不可用，退回普通遮罩", e);
+    fx = null;
+  }
+}
+
+function drawSplat() {
+  if (!bg || !bg.width) return;
+  if (!fx) {             // 退回：没有效果的普通版本
+    drawCover(bg);
+    image(maskLayer, 0, 0);
+    return;
+  }
+  const s = max(width / bg.width, height / bg.height);
+  fx.shader(splatShader);
+  splatShader.setUniform("uVideo", bg);
+  splatShader.setUniform("uMask", maskLayer);
+  splatShader.setUniform("uRes", [width, height]);
+  splatShader.setUniform("uCover", [width / (bg.width * s), height / (bg.height * s)]);
+  splatShader.setUniform("uFrame", floor(millis() / 1000 * GRAIN_FPS) % 1000);
+  splatShader.setUniform("uBase", SPLAT_BASE);
+  splatShader.setUniform("uEdge", SPLAT_EDGE);
+  splatShader.setUniform("uDither", EDGE_DITHER);
+  splatShader.setUniform("uGrain", GRAIN);
+  fx.rect(0, 0, width, height);
+  image(fx, 0, 0, width, height);
 }
