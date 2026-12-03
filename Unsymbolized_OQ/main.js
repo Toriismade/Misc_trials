@@ -1,0 +1,410 @@
+// =====================================================
+//  Unsymbolized —— Quest 2 / WebXR 版
+//  观众头部朝向哪里并停留，那里就在黑暗中慢慢"看"出一个模糊的洞。
+//  Quest 2 没有眼动追踪，这里用视野正中（头部朝向）代替视线。
+//
+//  画面：一块包围观众的弧形幕布，外面一片漆黑。
+//  所有以"像素"为单位的参数，都按"笔记本屏幕上的像素"理解：
+//  每度视角 PX_PER_DEGREE 像素，所以洞的大小、凝视范围在头显里的感觉和电脑上一致。
+//
+//  电脑上调试：拖动鼠标环顾四周，按 D 显示调试数值。
+// =====================================================
+import * as THREE from "three";
+import { VRButton } from "three/addons/webxr/VRButton.js";
+
+// ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
+const HOLE_RADIUS   = 400;   // 洞完全张开时的半径（像素）
+const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
+const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次凝视"
+const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
+const FADE_SPEED    = 0.001; // 移开后洞合上的速度（每帧，按 60fps 计）
+const SMOOTH        = 0.12;  // 视线平滑（0~1，越小越稳但越"迟钝"）
+
+// ---------- 视频 & 声音（沿用电脑版，勿改） ----------
+const VIDEO_FILE    = "bg.mp4";
+const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量
+const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻
+const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
+const VOLUME_SMOOTH = 0.05;  // 音量变化的平滑程度
+const BOOST         = 8;     // 整体放大倍数
+
+// ---------- 高斯泼溅（沿用电脑版） ----------
+const SPLAT_BASE    = 1.5;   // 整个画面的像素抖动（像素）
+const SPLAT_EDGE    = 14;    // 洞边缘额外的泼溅距离（像素）
+const EDGE_DITHER   = 0.6;   // 边缘颗粒化程度：0 = 平滑，1 = 完全颗粒
+const GRAIN         = 0.06;  // 胶片颗粒强度
+const GRAIN_FPS     = 12;    // 颗粒每秒变化几次
+
+// ---------- VR 空间 ----------
+const PANEL_ANGLE   = 150;   // 弧形幕布水平覆盖多少度（越大越需要转身去找）
+const PANEL_RADIUS  = 6;     // 幕布离观众多远（米），只影响立体感，不影响画面大小
+const PX_PER_DEGREE = 30;    // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
+const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制）
+
+// ---------- 由上面推算出的尺寸 ----------
+const THETA = THREE.MathUtils.degToRad(PANEL_ANGLE);
+const VW = PANEL_ANGLE * PX_PER_DEGREE;      // 虚拟画布宽度（像素）
+let VH = VW / (16 / 9);                       // 虚拟画布高度，视频加载后按真实比例更新
+let PANEL_H = (PANEL_RADIUS * THETA) / (16 / 9); // 幕布高度（米）
+
+// ---------- 状态 ----------
+let holes = [];          // {x, y, open}，坐标是虚拟画布像素
+let fix = null;          // 当前凝视 {x, y, start, n}
+let activeHole = null;
+let gaze = null;         // 平滑后的视线落点 {x, y}；null = 没看着幕布
+let revealAmount = 0;
+let currentVolume = 0;
+let audioUnlocked = false;
+let audioCtx, gainNode;
+let showDebug = false;
+
+// =====================================================
+//  渲染器 & 场景
+// =====================================================
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 1);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType("local"); // 原点 = 戴上头显时眼睛的位置
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
+camera.rotation.order = "YXZ";
+
+// ---------- 背景视频 ----------
+const video = document.createElement("video");
+video.src = VIDEO_FILE;
+video.loop = true;
+video.muted = true;        // 先静音自动播放，用户操作后再开声音
+video.playsInline = true;
+video.crossOrigin = "anonymous";
+video.preload = "auto";
+video.play().catch(() => {});
+
+const videoTex = new THREE.VideoTexture(video);
+videoTex.minFilter = THREE.LinearFilter;
+videoTex.magFilter = THREE.LinearFilter;
+videoTex.generateMipmaps = false;
+
+// ---------- 弧形幕布 + 高斯泼溅着色器 ----------
+const uniforms = {
+  uVideo:  { value: videoTex },
+  uHoles:  { value: Array.from({ length: MAX_HOLES }, () => new THREE.Vector3()) },
+  uCount:  { value: 0 },
+  uTheta:  { value: THETA },
+  uPanelH: { value: PANEL_H },
+  uCanvas: { value: new THREE.Vector2(VW, VH) },
+  uHoleR:  { value: HOLE_RADIUS },
+  uFrame:  { value: 0 },
+  uBase:   { value: SPLAT_BASE },
+  uEdge:   { value: SPLAT_EDGE },
+  uDither: { value: EDGE_DITHER },
+  uGrain:  { value: GRAIN },
+};
+
+const material = new THREE.ShaderMaterial({
+  uniforms,
+  side: THREE.BackSide,
+  vertexShader: /* glsl */ `
+    varying vec3 vPos;
+    void main() {
+      vPos = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    #define MAX_HOLES ${MAX_HOLES}
+    varying vec3 vPos;
+    uniform sampler2D uVideo;
+    uniform vec3  uHoles[MAX_HOLES];   // (x, y, open)，虚拟画布像素
+    uniform int   uCount;
+    uniform float uTheta, uPanelH, uHoleR;
+    uniform vec2  uCanvas;
+    uniform float uFrame, uBase, uEdge, uDither, uGrain;
+
+    // 无条纹的随机数（Dave Hoskins "hash without sine"）
+    float hash(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+    // 高斯分布的随机偏移（Box-Muller）
+    vec2 gauss(vec2 p) {
+      float r = sqrt(-2.0 * log(max(hash(p), 1e-4)));
+      float a = 6.2831853 * hash(p + 17.17);
+      return r * vec2(cos(a), sin(a));
+    }
+    // 虚拟画布像素 → 视频颜色
+    vec3 video(vec2 px) {
+      vec2 uv = px / uCanvas;
+      return texture2D(uVideo, vec2(uv.x, 1.0 - uv.y)).rgb;
+    }
+
+    // 显露程度：和电脑版的径向渐变"擦除"一模一样（0~0.4 半径：a → 0.7a，0.4~1：0.7a → 0）
+    float reveal(vec2 P) {
+      float remain = 1.0;
+      for (int i = 0; i < MAX_HOLES; i++) {
+        if (i >= uCount) break;
+        vec3 h = uHoles[i];
+        float a = h.z * h.z * (3.0 - 2.0 * h.z);
+        float r = uHoleR * (0.6 + 0.4 * a);
+        float d = distance(P, h.xy) / r;
+        if (d >= 1.0) continue;
+        float cut = d < 0.4 ? mix(a, 0.7 * a, d / 0.4) : mix(0.7 * a, 0.0, (d - 0.4) / 0.6);
+        remain *= 1.0 - cut;
+      }
+      return 1.0 - remain;
+    }
+
+    void main() {
+      // 幕布上的位置 → 虚拟画布像素（x 向右，y 向下）
+      float u = 0.5 + atan(vPos.x, -vPos.z) / uTheta;
+      float v = 0.5 - vPos.y / uPanelH;
+      vec2 P = vec2(u, v) * uCanvas;
+
+      float m = reveal(P);
+      if (m < 0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+
+      // 随机数固定在幕布上（不跟屏幕像素走），两只眼睛看到同样的颗粒，不会闪烁
+      vec2 seed = floor(P / 1.5) + uFrame * vec2(37.0, 17.0);
+      float sigma = uBase + uEdge * (1.0 - m);     // 越靠边缘，泼溅越远
+      vec3 col = 0.5 * (video(P + gauss(seed) * sigma) + video(P + gauss(seed + 7.3) * sigma));
+
+      float a = mix(m, step(hash(seed + 3.1), m), uDither); // 边缘喷雾状颗粒
+      col += (hash(seed + 9.1) - 0.5) * uGrain;              // 胶片颗粒
+      gl_FragColor = vec4(col * a, 1.0);
+    }`,
+});
+
+let panel = null;
+function buildPanel() {
+  if (panel) { scene.remove(panel); panel.geometry.dispose(); }
+  const geo = new THREE.CylinderGeometry(
+    PANEL_RADIUS, PANEL_RADIUS, PANEL_H, 192, 1, true,
+    Math.PI - THETA / 2, THETA // 以正前方（-z）为中心
+  );
+  panel = new THREE.Mesh(geo, material);
+  scene.add(panel);
+}
+buildPanel();
+
+// 视频加载后，按真实宽高比调整幕布高度
+video.addEventListener("loadedmetadata", () => {
+  const aspect = video.videoWidth / video.videoHeight;
+  VH = VW / aspect;
+  PANEL_H = (PANEL_RADIUS * THETA) / aspect;
+  uniforms.uCanvas.value.set(VW, VH);
+  uniforms.uPanelH.value = PANEL_H;
+  buildPanel();
+});
+
+// =====================================================
+//  视线：头部正前方的射线打在弧形幕布上的位置
+// =====================================================
+const _pos = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+
+function headTarget() {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(_pos);
+  cam.getWorldDirection(_dir);
+
+  // 射线与圆柱面 x² + z² = R² 求交（观众在圆柱内部，取正根）
+  const a = _dir.x * _dir.x + _dir.z * _dir.z;
+  if (a < 1e-4) return null; // 正上方 / 正下方
+  const b = 2 * (_pos.x * _dir.x + _pos.z * _dir.z);
+  const c = _pos.x * _pos.x + _pos.z * _pos.z - PANEL_RADIUS * PANEL_RADIUS;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  const t = (-b + Math.sqrt(disc)) / (2 * a);
+  const hx = _pos.x + _dir.x * t, hy = _pos.y + _dir.y * t, hz = _pos.z + _dir.z * t;
+
+  const u = 0.5 + Math.atan2(hx, -hz) / THETA;
+  const v = 0.5 - hy / PANEL_H;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null; // 看着幕布外的黑暗
+  return { x: u * VW, y: v * VH };
+}
+
+function updateGaze(k) {
+  const target = headTarget();
+  if (!target) { gaze = null; return false; }
+  if (!gaze) gaze = { ...target };
+  const f = 1 - Math.pow(1 - SMOOTH, k); // 帧率无关的平滑
+  gaze.x += (target.x - gaze.x) * f;
+  gaze.y += (target.y - gaze.y) * f;
+  return true;
+}
+
+// 凝视检测：在 FIX_RADIUS 内停留超过 DWELL_TIME 才开洞（和电脑版一致）
+function updateFixation(hasGaze, now) {
+  if (!hasGaze) { fix = null; activeHole = null; return; }
+
+  if (!fix || Math.hypot(gaze.x - fix.x, gaze.y - fix.y) > FIX_RADIUS) {
+    fix = { x: gaze.x, y: gaze.y, start: now, n: 1 };
+    activeHole = null;
+    return;
+  }
+  fix.n++;
+  fix.x += (gaze.x - fix.x) / fix.n;
+  fix.y += (gaze.y - fix.y) / fix.n;
+
+  if (!activeHole && now - fix.start > DWELL_TIME) {
+    activeHole = holes.find((h) => Math.hypot(h.x - fix.x, h.y - fix.y) < FIX_RADIUS);
+    if (!activeHole) {
+      activeHole = { x: fix.x, y: fix.y, open: 0 };
+      holes.push(activeHole);
+    }
+  }
+}
+
+function updateHoles(k) {
+  for (const h of holes) {
+    if (h === activeHole) h.open = Math.min(1, h.open + OPEN_SPEED * k);
+    else h.open -= FADE_SPEED * k;
+  }
+  holes = holes.filter((h) => h.open > 0);
+
+  // 超过着色器上限时，保留张得最开的
+  let list = holes;
+  if (list.length > MAX_HOLES) list = [...holes].sort((a, b) => b.open - a.open).slice(0, MAX_HOLES);
+  uniforms.uCount.value = list.length;
+  list.forEach((h, i) => uniforms.uHoles.value[i].set(h.x, h.y, h.open));
+}
+
+// =====================================================
+//  声音：显露越多 → 越响（和电脑版同一套算法）
+// =====================================================
+// 和着色器里一样的显露公式，在 64×36 的网格上取平均
+function revealAt(x, y) {
+  let remain = 1;
+  for (const h of holes) {
+    const a = h.open * h.open * (3 - 2 * h.open);
+    const r = HOLE_RADIUS * (0.6 + 0.4 * a);
+    const d = Math.hypot(x - h.x, y - h.y) / r;
+    if (d >= 1) continue;
+    const cut = d < 0.4 ? a + (0.7 * a - a) * (d / 0.4) : 0.7 * a * (1 - (d - 0.4) / 0.6);
+    remain *= 1 - cut;
+  }
+  return 1 - remain;
+}
+
+function measureReveal() {
+  if (!holes.length) return 0;
+  const GW = 64, GH = 36;
+  let sum = 0;
+  for (let j = 0; j < GH; j++)
+    for (let i = 0; i < GW; i++) sum += revealAt(((i + 0.5) / GW) * VW, ((j + 0.5) / GH) * VH);
+  return sum / (GW * GH);
+}
+
+function updateVolume() {
+  let target = 0;
+  if (audioUnlocked) {
+    const v = Math.min(1, Math.max(0, revealAmount * VOLUME_GAIN));
+    target = Math.pow(v, VOLUME_CURVE) * MAX_VOLUME;
+  }
+  currentVolume += (target - currentVolume) * VOLUME_SMOOTH;
+  if (currentVolume < 0.001) currentVolume = 0;
+  if (gainNode) gainNode.gain.value = currentVolume * BOOST;
+  else video.volume = Math.min(1, currentVolume);
+}
+
+// 浏览器要求：有声音的播放必须由用户操作触发（点 "Enter VR" 就算）
+function unlockAudio() {
+  if (audioUnlocked) return;
+  video.muted = false;
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaElementSource(video);
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0;
+
+    const limiter = audioCtx.createDynamicsCompressor(); // 防止破音
+    limiter.threshold.value = -6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+
+    source.connect(gainNode).connect(limiter).connect(audioCtx.destination);
+    audioCtx.resume();
+    video.volume = 1;
+  } catch (e) {
+    console.warn("Web Audio 不可用，退回普通音量控制", e);
+    gainNode = null;
+    video.volume = 0;
+  }
+  video.play().catch(() => {});
+  audioUnlocked = true;
+}
+window.addEventListener("pointerdown", unlockAudio);
+window.addEventListener("keydown", unlockAudio);
+
+renderer.xr.addEventListener("sessionstart", () => {
+  document.getElementById("intro").style.display = "none";
+  unlockAudio();
+  video.play().catch(() => {});
+});
+renderer.xr.addEventListener("sessionend", () => {
+  document.getElementById("intro").style.display = "";
+});
+
+// =====================================================
+//  电脑上调试：拖动环顾四周，D 显示数值
+// =====================================================
+let dragging = false, lastX = 0, lastY = 0;
+renderer.domElement.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener("pointerup", () => (dragging = false));
+window.addEventListener("pointermove", (e) => {
+  if (!dragging || renderer.xr.isPresenting) return;
+  camera.rotation.y += (e.clientX - lastX) * 0.004;
+  camera.rotation.x += (e.clientY - lastY) * 0.004;
+  camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x, -1.4, 1.4);
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "d" || e.key === "D") {
+    showDebug = !showDebug;
+    document.getElementById("debug").style.display = showDebug ? "block" : "none";
+  }
+});
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function drawDebug() {
+  const g = gaze ? `${Math.round(gaze.x)}, ${Math.round(gaze.y)}` : "off panel";
+  document.getElementById("debug").textContent =
+    `gaze: ${g}   holes: ${holes.length}\n` +
+    `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
+    `sound: ${audioUnlocked ? "on" : "click to enable"}`;
+}
+
+// =====================================================
+//  主循环
+// =====================================================
+let lastTime = performance.now();
+let frame = 0;
+
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const k = Math.min((now - lastTime) / (1000 / 60), 4); // 相对 60fps 的帧数，保证不同刷新率下速度一致
+  lastTime = now;
+
+  updateFixation(updateGaze(k), now);
+  updateHoles(k);
+
+  if (frame++ % 3 === 0) revealAmount = measureReveal();
+  updateVolume();
+
+  uniforms.uFrame.value = Math.floor((now / 1000) * GRAIN_FPS) % 1000;
+  if (showDebug) drawDebug();
+
+  renderer.render(scene, camera);
+});
+
+// 调试用：在浏览器控制台里可以访问 window.unsym
+window.unsym = { get holes() { return holes; }, get gaze() { return gaze; }, camera, video };

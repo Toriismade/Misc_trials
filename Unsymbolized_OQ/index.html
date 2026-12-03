@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unsymbolized</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
+                 font-family: -apple-system, system-ui, sans-serif; }
+    canvas { display: block; }
+    #intro { position: fixed; left: 0; right: 0; bottom: 90px; text-align: center;
+             font-size: 14px; opacity: 0.6; pointer-events: none; }
+    #debug { position: fixed; top: 10px; right: 10px; font: 12px/1.5 monospace;
+             text-align: right; white-space: pre; display: none; }
+  </style>
+  <!-- three.js 从 CDN 加载（GitHub Pages 需要联网） -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="intro">Put on the headset and press "Enter VR". On a computer: drag to look around, D for debug.</div>
+  <div id="debug"></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
