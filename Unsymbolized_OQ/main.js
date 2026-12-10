@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v9";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v10";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -27,7 +27,7 @@ const START_DELAY      = 1500; // 按 Enter VR 后等多久（毫秒）才开始
 const FIRST_DWELL_TIME = 1500; // 第一个洞需要注视多久（毫秒）；之后的洞用上面的 DWELL_TIME
 
 // ---------- 视频 & 声音（沿用电脑版，勿改） ----------
-const VIDEO_FILE    = "bg.mp4?v=3"; // ?v= 换视频后加 1，避免头显用缓存的旧视频
+const VIDEO_FILE    = "bg.mp4?v=4"; // ?v= 换视频后加 1，避免头显用缓存的旧视频
 const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
