@@ -12,6 +12,8 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
+const VERSION = "v5";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 400;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
@@ -324,40 +326,64 @@ function updateVolume() {
   else video.volume = Math.min(1, currentVolume);
 }
 
-// 浏览器要求：有声音的播放必须由用户操作触发（点 "Enter VR" 就算）
+// 浏览器要求：有声音的播放必须由用户操作触发。
+// Quest 浏览器里手柄光线的"按下"不一定算用户操作，所以每次点击、松开、按扳机都再试一次，
+// 直到音频真正运行起来为止（之前只试一次，失败了就一直没声音）。
+let audioError = "";
 function unlockAudio() {
-  if (audioUnlocked) return;
-  video.muted = false;
-  try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const source = audioCtx.createMediaElementSource(video);
-    gainNode = audioCtx.createGain();
-    gainNode.gain.value = 0;
+  // 第一次：搭好声音线路 视频 → 增益（放大）→ 压缩器（防止破音）→ 扬声器
+  if (!audioCtx) {
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaElementSource(video);
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 0;
 
-    const limiter = audioCtx.createDynamicsCompressor(); // 防止破音
-    limiter.threshold.value = -6;
-    limiter.ratio.value = 12;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.25;
+      const limiter = audioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.25;
 
-    source.connect(gainNode).connect(limiter).connect(audioCtx.destination);
-    audioCtx.resume();
-    video.volume = 1;
-  } catch (e) {
-    console.warn("Web Audio 不可用，退回普通音量控制", e);
-    gainNode = null;
-    video.volume = 0;
+      source.connect(gainNode).connect(limiter).connect(audioCtx.destination);
+      video.volume = 1; // 视频元素保持满音量，大小交给增益节点
+      audioCtx.onstatechange = () => { audioUnlocked = audioCtx.state === "running"; };
+    } catch (e) {
+      console.warn("Web Audio 不可用，退回普通音量控制", e);
+      audioError = String(e);
+      audioCtx = null;
+      gainNode = null;
+    }
   }
-  video.play().catch(() => {});
-  audioUnlocked = true;
+
+  // 每次：唤醒音频引擎 + 取消静音
+  if (audioCtx && audioCtx.state !== "running") {
+    audioCtx.resume().catch((e) => (audioError = String(e)));
+  }
+  if (video.muted) {
+    video.muted = false;
+    video.play().catch((e) => {
+      // 浏览器不允许有声播放：先静音继续放画面，下次操作再试
+      audioError = String(e);
+      video.muted = true;
+      video.play().catch(() => {});
+    });
+  } else if (video.paused) {
+    video.play().catch(() => {});
+  }
+  audioUnlocked = audioCtx ? audioCtx.state === "running" : !video.muted;
 }
-window.addEventListener("pointerdown", unlockAudio);
-window.addEventListener("keydown", unlockAudio);
+for (const type of ["pointerdown", "pointerup", "click", "touchend", "keydown"]) {
+  window.addEventListener(type, unlockAudio);
+}
 
 renderer.xr.addEventListener("sessionstart", () => {
   document.getElementById("intro").style.display = "none";
   unlockAudio();
-  video.play().catch(() => {});
+  // 在 VR 里按扳机 / 侧握键也算用户操作，再试一次开声音
+  const session = renderer.xr.getSession();
+  session.addEventListener("select", unlockAudio);
+  session.addEventListener("squeeze", unlockAudio);
 });
 renderer.xr.addEventListener("sessionend", () => {
   document.getElementById("intro").style.display = "";
@@ -388,12 +414,51 @@ window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-function drawDebug() {
+// 调试信息：声音卡在哪一步，一看便知
+function debugLines() {
   const g = gaze ? `${Math.round(gaze.x)}, ${Math.round(gaze.y)}` : "off panel";
-  document.getElementById("debug").textContent =
-    `gaze: ${g}   holes: ${holes.length}\n` +
+  return [
+    `${VERSION}   gaze: ${g}   holes: ${holes.length}`,
+    `audio: ${audioCtx ? audioCtx.state : "not started"}   video: ${video.muted ? "MUTED" : "unmuted"}, ` +
+      `${video.paused ? "PAUSED" : "playing"} ${video.currentTime.toFixed(1)}s`,
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
-    `sound: ${audioUnlocked ? "on" : "click to enable"}`;
+      `gain: ${gainNode ? gainNode.gain.value.toFixed(2) : "off"}`,
+    audioError ? `error: ${audioError.slice(0, 80)}` : "",
+  ];
+}
+
+function drawDebug() {
+  document.getElementById("debug").textContent = debugLines().join("\n");
+}
+
+// VR 里的调试面板：只有网址后面加 ?debug 才会出现（平时什么都不显示）
+const VR_DEBUG = new URLSearchParams(location.search).has("debug");
+let hudCtx = null, hudTex = null;
+if (VR_DEBUG) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 256;
+  hudCtx = c.getContext("2d");
+  hudTex = new THREE.CanvasTexture(c);
+  hudTex.colorSpace = THREE.SRGBColorSpace;
+  const hud = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.8, 0.2),
+    new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false })
+  );
+  hud.position.set(0, -0.3, -1.2); // 视野正下方，跟着头走
+  hud.renderOrder = 999;
+  camera.add(hud);
+  scene.add(camera);
+}
+
+function drawHud() {
+  hudCtx.clearRect(0, 0, 1024, 256);
+  hudCtx.fillStyle = "rgba(0,0,0,0.6)";
+  hudCtx.fillRect(0, 0, 1024, 256);
+  hudCtx.fillStyle = "#fff";
+  hudCtx.font = "28px monospace";
+  debugLines().forEach((line, i) => hudCtx.fillText(line, 20, 50 + i * 56));
+  hudTex.needsUpdate = true;
 }
 
 // =====================================================
@@ -415,6 +480,7 @@ renderer.setAnimationLoop(() => {
 
   uniforms.uFrame.value = Math.floor((now / 1000) * GRAIN_FPS) % 1000;
   if (showDebug) drawDebug();
+  if (VR_DEBUG && frame % 10 === 0) drawHud();
 
   renderer.render(scene, camera);
 });
