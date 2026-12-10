@@ -12,10 +12,10 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v5";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v6";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
-const HOLE_RADIUS   = 800;   // 洞完全张开时的半径（像素）
+const HOLE_RADIUS   = 1600;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
 const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
@@ -28,7 +28,7 @@ const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
 const VOLUME_SMOOTH = 0.05;  // 音量变化的平滑程度
-const BOOST         = 20;     // 整体放大倍数
+const BOOST         = 27;    // 整体放大倍数
 
 // ---------- 高斯泼溅（沿用电脑版） ----------
 // VR 里视频被拉宽到 4500 像素，1 个视频像素 ≈ 2.3 个这里的像素，所以数值要比电脑版大才看得出来
@@ -47,6 +47,12 @@ const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制
 // （整块幕布有 150° 宽，按整块算的话一个洞只占 2% 左右，几乎听不到）
 const LISTEN_W      = 1920;  // 听觉范围宽度（像素，约 64°）
 const LISTEN_H      = 1080;  // 听觉范围高度（像素，约 36°）
+
+// ---------- 环绕声 ----------
+const SPATIAL_AMOUNT = 0.85; // 0 = 原来的立体声；1 = 声音完全从各个洞的方向传来
+const SPATIAL_VOICES = 6;    // 同时有方向的洞最多几个（取开得最大的几个）
+const REVERB_MIX     = 0.3;  // 混响比例：0 = 干声，0.5 = 很空旷
+const REVERB_TIME    = 3.0;  // 混响长度（秒），越长空间越大
 
 // ---------- 由上面推算出的尺寸 ----------
 const THETA = THREE.MathUtils.degToRad(PANEL_ANGLE);
@@ -326,26 +332,145 @@ function updateVolume() {
   else video.volume = Math.min(1, currentVolume);
 }
 
+// =====================================================
+//  环绕声：声音从各个洞的方向传来，转头时方向跟着变
+//
+//  视频声音 ─┬─ 原立体声（1 - SPATIAL_AMOUNT）──────────────┐
+//            └─ 每个洞一路：音量 → HRTF 定位到洞的位置 ──────┤
+//                                                          ↓
+//              总音量（随露出面积变化）─┬─ 干声 ──────────┐
+//                                       └─ 混响 ──────────┤→ 防破音压缩器 → 扬声器
+// =====================================================
+let voices = [];          // [{g: 音量, p: 定位器}]
+let voiceOwner = [];      // 每一路现在属于哪个洞
+
+function buildAudioGraph(source) {
+  gainNode = audioCtx.createGain(); // 总音量
+  gainNode.gain.value = 0;
+
+  const limiter = audioCtx.createDynamicsCompressor(); // 防止破音
+  limiter.threshold.value = -6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  limiter.connect(audioCtx.destination);
+
+  // 干声 + 混响
+  const dry = audioCtx.createGain();
+  dry.gain.value = 1 - REVERB_MIX;
+  const wet = audioCtx.createGain();
+  wet.gain.value = REVERB_MIX;
+  const reverb = audioCtx.createConvolver();
+  reverb.buffer = makeImpulse(REVERB_TIME);
+  gainNode.connect(dry).connect(limiter);
+  gainNode.connect(reverb).connect(wet).connect(limiter);
+
+  // 原来的立体声（保留一点，让声音不至于太"点状"）
+  const direct = audioCtx.createGain();
+  direct.gain.value = 1 - SPATIAL_AMOUNT;
+  source.connect(direct).connect(gainNode);
+
+  // 有方向的几路
+  for (let i = 0; i < SPATIAL_VOICES; i++) {
+    const g = audioCtx.createGain();
+    g.gain.value = 0;
+    const p = audioCtx.createPanner();
+    p.panningModel = "HRTF";          // 模拟人耳，能听出前后左右
+    p.distanceModel = "linear";
+    p.rolloffFactor = 0;              // 洞都在幕布上、距离一样，不做远近衰减
+    source.connect(g).connect(p).connect(gainNode);
+    voices.push({ g, p });
+    voiceOwner.push(null);
+  }
+}
+
+// 人工混响：左右声道各一段逐渐衰减的噪声
+function makeImpulse(seconds) {
+  const rate = audioCtx.sampleRate;
+  const len = Math.floor(rate * seconds);
+  const buf = audioCtx.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  }
+  return buf;
+}
+
+// 洞在虚拟画布上的位置 → 幕布上的 3D 坐标（米）
+function holeTo3D(h) {
+  const phi = (h.x / VW - 0.5) * THETA;
+  return [PANEL_RADIUS * Math.sin(phi), (0.5 - h.y / VH) * PANEL_H, -PANEL_RADIUS * Math.cos(phi)];
+}
+
+function setParam(param, value, setter) {
+  if (param) param.value = value;
+  else setter();
+}
+
+const _lp = new THREE.Vector3(), _lf = new THREE.Vector3(), _lu = new THREE.Vector3();
+const _lq = new THREE.Quaternion();
+
+function updateSpatial() {
+  if (!audioCtx || !voices.length) return;
+
+  // 1. 听者 = 观众的头
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(_lp);
+  cam.getWorldDirection(_lf);
+  _lu.set(0, 1, 0).applyQuaternion(cam.getWorldQuaternion(_lq));
+  const L = audioCtx.listener;
+  if (L.positionX) {
+    L.positionX.value = _lp.x; L.positionY.value = _lp.y; L.positionZ.value = _lp.z;
+    L.forwardX.value = _lf.x; L.forwardY.value = _lf.y; L.forwardZ.value = _lf.z;
+    L.upX.value = _lu.x; L.upY.value = _lu.y; L.upZ.value = _lu.z;
+  } else {
+    L.setPosition(_lp.x, _lp.y, _lp.z);
+    L.setOrientation(_lf.x, _lf.y, _lf.z, _lu.x, _lu.y, _lu.z);
+  }
+
+  // 2. 开得最大的几个洞各占一路，按洞的大小分配音量
+  const weighted = holes
+    .map((h) => {
+      const a = h.open * h.open * (3 - 2 * h.open);
+      const r = HOLE_RADIUS * (0.6 + 0.4 * a);
+      return { h, w: a * r * r };
+    })
+    .sort((a, b) => b.w - a.w)
+    .slice(0, SPATIAL_VOICES);
+  const top = new Map(weighted.map((it) => [it.h, it.w]));
+  const total = weighted.reduce((s, it) => s + it.w, 0) || 1;
+
+  // 已经有一路的洞继续用原来那一路（避免声音位置乱跳），新洞占空着的
+  voiceOwner = voiceOwner.map((o) => (o && top.has(o) ? o : null));
+  for (const it of weighted) {
+    if (voiceOwner.includes(it.h)) continue;
+    const free = voiceOwner.indexOf(null);
+    if (free >= 0) voiceOwner[free] = it.h;
+  }
+
+  const t = audioCtx.currentTime;
+  voices.forEach((v, i) => {
+    const h = voiceOwner[i];
+    const target = h ? (SPATIAL_AMOUNT * top.get(h)) / total : 0;
+    v.g.gain.setTargetAtTime(target, t, 0.1);
+    if (h) {
+      const [x, y, z] = holeTo3D(h);
+      setParam(v.p.positionX, x, () => v.p.setPosition(x, y, z));
+      if (v.p.positionY) { v.p.positionY.value = y; v.p.positionZ.value = z; }
+    }
+  });
+}
+
 // 浏览器要求：有声音的播放必须由用户操作触发。
 // Quest 浏览器里手柄光线的"按下"不一定算用户操作，所以每次点击、松开、按扳机都再试一次，
 // 直到音频真正运行起来为止（之前只试一次，失败了就一直没声音）。
 let audioError = "";
 function unlockAudio() {
-  // 第一次：搭好声音线路 视频 → 增益（放大）→ 压缩器（防止破音）→ 扬声器
+  // 第一次：搭好声音线路（见 buildAudioGraph）
   if (!audioCtx) {
     try {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioCtx.createMediaElementSource(video);
-      gainNode = audioCtx.createGain();
-      gainNode.gain.value = 0;
-
-      const limiter = audioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -6;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.25;
-
-      source.connect(gainNode).connect(limiter).connect(audioCtx.destination);
+      buildAudioGraph(audioCtx.createMediaElementSource(video));
       video.volume = 1; // 视频元素保持满音量，大小交给增益节点
       audioCtx.onstatechange = () => { audioUnlocked = audioCtx.state === "running"; };
     } catch (e) {
@@ -422,7 +547,8 @@ function debugLines() {
     `audio: ${audioCtx ? audioCtx.state : "not started"}   video: ${video.muted ? "MUTED" : "unmuted"}, ` +
       `${video.paused ? "PAUSED" : "playing"} ${video.currentTime.toFixed(1)}s`,
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
-      `gain: ${gainNode ? gainNode.gain.value.toFixed(2) : "off"}`,
+      `gain: ${gainNode ? gainNode.gain.value.toFixed(2) : "off"}   ` +
+      `voices: ${voiceOwner.filter(Boolean).length}/${SPATIAL_VOICES}`,
     audioError ? `error: ${audioError.slice(0, 80)}` : "",
   ];
 }
@@ -477,6 +603,7 @@ renderer.setAnimationLoop(() => {
 
   if (frame++ % 3 === 0) revealAmount = measureReveal();
   updateVolume();
+  updateSpatial();
 
   uniforms.uFrame.value = Math.floor((now / 1000) * GRAIN_FPS) % 1000;
   if (showDebug) drawDebug();
