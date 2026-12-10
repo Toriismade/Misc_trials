@@ -40,6 +40,10 @@ const PANEL_ANGLE   = 150;   // 弧形幕布水平覆盖多少度（越大越需
 const PANEL_RADIUS  = 6;     // 幕布离观众多远（米），只影响立体感，不影响画面大小
 const PX_PER_DEGREE = 30;    // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
 const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制）
+// 声音只计算"正在看的那一块"露出了多少：以头部朝向为中心、和笔记本屏幕一样大的范围
+// （整块幕布有 150° 宽，按整块算的话一个洞只占 2% 左右，几乎听不到）
+const LISTEN_W      = 1920;  // 听觉范围宽度（像素，约 64°）
+const LISTEN_H      = 1080;  // 听觉范围高度（像素，约 36°）
 
 // ---------- 由上面推算出的尺寸 ----------
 const THETA = THREE.MathUtils.degToRad(PANEL_ANGLE);
@@ -206,6 +210,8 @@ video.addEventListener("loadedmetadata", () => {
 const _pos = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 
+let headPoint = { x: VW / 2, y: 0 }; // 头部朝向对应的画布位置（可以在幕布外），给声音用
+
 function headTarget() {
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
   cam.getWorldPosition(_pos);
@@ -223,6 +229,7 @@ function headTarget() {
 
   const u = 0.5 + Math.atan2(hx, -hz) / THETA;
   const v = 0.5 - hy / PANEL_H;
+  headPoint = { x: u * VW, y: v * VH };
   if (u < 0 || u > 1 || v < 0 || v > 1) return null; // 看着幕布外的黑暗
   return { x: u * VW, y: v * VH };
 }
@@ -293,9 +300,14 @@ function revealAt(x, y) {
 function measureReveal() {
   if (!holes.length) return 0;
   const GW = 64, GH = 36;
+  const x0 = headPoint.x - LISTEN_W / 2, y0 = headPoint.y - LISTEN_H / 2;
   let sum = 0;
   for (let j = 0; j < GH; j++)
-    for (let i = 0; i < GW; i++) sum += revealAt(((i + 0.5) / GW) * VW, ((j + 0.5) / GH) * VH);
+    for (let i = 0; i < GW; i++) {
+      const x = x0 + ((i + 0.5) / GW) * LISTEN_W;
+      const y = y0 + ((j + 0.5) / GH) * LISTEN_H;
+      if (x >= 0 && x <= VW && y >= 0 && y <= VH) sum += revealAt(x, y); // 幕布外是黑的，不算
+    }
   return sum / (GW * GH);
 }
 
