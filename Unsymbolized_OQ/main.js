@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v8";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v9";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -21,6 +21,10 @@ const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次�
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
 const FADE_SPEED    = 0.001; // 移开后洞合上的速度（每帧，按 60fps 计）
 const SMOOTH        = 0.12;  // 视线平滑（0~1，越小越稳但越"迟钝"）
+
+// ---------- 开场 ----------
+const START_DELAY      = 1500; // 按 Enter VR 后等多久（毫秒）才开始检测注视，让画面先完全稳定
+const FIRST_DWELL_TIME = 1500; // 第一个洞需要注视多久（毫秒）；之后的洞用上面的 DWELL_TIME
 
 // ---------- 视频 & 声音（沿用电脑版，勿改） ----------
 const VIDEO_FILE    = "bg.mp4?v=3"; // ?v= 换视频后加 1，避免头显用缓存的旧视频
@@ -261,9 +265,23 @@ function updateGaze(k) {
   return true;
 }
 
+// 开场控制：进入 VR 之前不开洞；进入后等 START_DELAY 再开始
+let readyAt = Infinity;     // 从什么时候开始检测注视（Infinity = 还没开始）
+let firstHoleDone = false;  // 第一个洞出现过没有
+let xrSupported = false;    // 这台设备能不能进 VR（Quest 能，电脑一般不能）
+navigator.xr?.isSessionSupported("immersive-vr").then((s) => (xrSupported = s)).catch(() => {});
+
+function resetHoles() {
+  holes = [];
+  fix = null;
+  activeHole = null;
+  gaze = null;
+  firstHoleDone = false;
+}
+
 // 凝视检测：在 FIX_RADIUS 内停留超过 DWELL_TIME 才开洞（和电脑版一致）
 function updateFixation(hasGaze, now) {
-  if (!hasGaze) { fix = null; activeHole = null; return; }
+  if (!hasGaze || now < readyAt) { fix = null; activeHole = null; return; }
 
   if (!fix || Math.hypot(gaze.x - fix.x, gaze.y - fix.y) > FIX_RADIUS) {
     fix = { x: gaze.x, y: gaze.y, start: now, n: 1 };
@@ -274,12 +292,14 @@ function updateFixation(hasGaze, now) {
   fix.x += (gaze.x - fix.x) / fix.n;
   fix.y += (gaze.y - fix.y) / fix.n;
 
-  if (!activeHole && now - fix.start > DWELL_TIME) {
+  const dwell = firstHoleDone ? DWELL_TIME : FIRST_DWELL_TIME; // 第一个洞要看得久一点
+  if (!activeHole && now - fix.start > dwell) {
     activeHole = holes.find((h) => Math.hypot(h.x - fix.x, h.y - fix.y) < FIX_RADIUS);
     if (!activeHole) {
       activeHole = { x: fix.x, y: fix.y, open: 0 };
       holes.push(activeHole);
     }
+    firstHoleDone = true;
   }
 }
 
@@ -512,6 +532,8 @@ for (const type of ["pointerdown", "pointerup", "click", "touchend", "keydown"])
 
 renderer.xr.addEventListener("sessionstart", () => {
   document.getElementById("intro").style.display = "none";
+  resetHoles();                                   // 清掉进 VR 前的一切
+  readyAt = performance.now() + START_DELAY;      // 等画面稳定后才开始检测注视
   unlockAudio();
   // 在 VR 里按扳机 / 侧握键也算用户操作，再试一次开声音
   const session = renderer.xr.getSession();
@@ -520,13 +542,19 @@ renderer.xr.addEventListener("sessionstart", () => {
 });
 renderer.xr.addEventListener("sessionend", () => {
   document.getElementById("intro").style.display = "";
+  resetHoles();
+  readyAt = Infinity; // 回到网页后不再开洞，下次进 VR 重新开始
 });
 
 // =====================================================
 //  电脑上调试：拖动环顾四周，D 显示数值
 // =====================================================
 let dragging = false, lastX = 0, lastY = 0;
-renderer.domElement.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  // 电脑上（不能进 VR）：第一次拖动后才开始检测注视，方便调试
+  if (!xrSupported && readyAt === Infinity) readyAt = performance.now();
+});
 window.addEventListener("pointerup", () => (dragging = false));
 window.addEventListener("pointermove", (e) => {
   if (!dragging || renderer.xr.isPresenting) return;
@@ -551,7 +579,8 @@ window.addEventListener("resize", () => {
 function debugLines() {
   const g = gaze ? `${Math.round(gaze.x)}, ${Math.round(gaze.y)}` : "off panel";
   return [
-    `${VERSION}   fps: ${Math.round(fps)}   scale: ${RENDER_SCALE}   gaze: ${g}   holes: ${holes.length}`,
+    `${VERSION}   fps: ${Math.round(fps)}   scale: ${RENDER_SCALE}   gaze: ${g}   holes: ${holes.length}   ` +
+      (performance.now() < readyAt ? "waiting" : firstHoleDone ? "running" : "first hole..."),
     `audio: ${audioCtx ? audioCtx.state : "not started"}   video: ${video.muted ? "MUTED" : "unmuted"}, ` +
       `${video.paused ? "PAUSED" : "playing"} ${video.currentTime.toFixed(1)}s`,
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
