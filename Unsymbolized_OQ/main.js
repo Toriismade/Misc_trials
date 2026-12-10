@@ -15,7 +15,7 @@ import { VRButton } from "three/addons/webxr/VRButton.js";
 const VERSION = "v6";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
-const HOLE_RADIUS   = 800;   // 洞完全张开时的半径（像素）
+const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
 const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
