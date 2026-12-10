@@ -15,7 +15,7 @@ import { VRButton } from "three/addons/webxr/VRButton.js";
 const VERSION = "v6";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
-const HOLE_RADIUS   = 1200;   // 洞完全张开时的半径（像素）
+const HOLE_RADIUS   = 800;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
 const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
@@ -33,7 +33,7 @@ const BOOST         = 27;    // 整体放大倍数
 // ---------- 高斯泼溅（沿用电脑版） ----------
 // VR 里视频被拉宽到 4500 像素，1 个视频像素 ≈ 2.3 个这里的像素，所以数值要比电脑版大才看得出来
 const SPLAT_BASE    = 8;     // 整个画面的模糊/像素抖动（像素）。电脑版 1.5；越大越糊，3 轻微，6 明显，10 以上很朦胧
-const SPLAT_EDGE    = 100;    // 洞边缘额外的泼溅距离（像素）。电脑版 14；越大边缘越"散"、越像喷雾
+const SPLAT_EDGE    = 140;    // 洞边缘额外的泼溅距离（像素）。电脑版 14；越大边缘越"散"、越像喷雾
 const EDGE_DITHER   = 0.6;   // 边缘颗粒化程度：0 = 平滑，1 = 完全颗粒
 const GRAIN         = 0.06;  // 胶片颗粒强度
 const GRAIN_FPS     = 12;    // 颗粒每秒变化几次
