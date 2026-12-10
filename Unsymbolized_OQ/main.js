@@ -15,7 +15,7 @@ import { VRButton } from "three/addons/webxr/VRButton.js";
 const VERSION = "v5";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
-const HOLE_RADIUS   = 400;   // 洞完全张开时的半径（像素）
+const HOLE_RADIUS   = 800;   // 洞完全张开时的半径（像素）
 const DWELL_TIME    = 80;    // 凝视多久（毫秒）才开始开洞
 const FIX_RADIUS    = 150;   // 视线在这个范围内晃动都算"同一次凝视"
 const OPEN_SPEED    = 0.003; // 凝视时洞张开的速度（每帧，按 60fps 计）
@@ -28,7 +28,7 @@ const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
 const VOLUME_SMOOTH = 0.05;  // 音量变化的平滑程度
-const BOOST         = 8;     // 整体放大倍数
+const BOOST         = 20;     // 整体放大倍数
 
 // ---------- 高斯泼溅（沿用电脑版） ----------
 // VR 里视频被拉宽到 4500 像素，1 个视频像素 ≈ 2.3 个这里的像素，所以数值要比电脑版大才看得出来
