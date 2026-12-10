@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v7";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v8";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -23,7 +23,7 @@ const FADE_SPEED    = 0.001; // 移开后洞合上的速度（每帧，按 60fps
 const SMOOTH        = 0.12;  // 视线平滑（0~1，越小越稳但越"迟钝"）
 
 // ---------- 视频 & 声音（沿用电脑版，勿改） ----------
-const VIDEO_FILE    = "bg.mp4?v=2"; // ?v= 换视频后加 1，避免头显用缓存的旧视频
+const VIDEO_FILE    = "bg.mp4?v=3"; // ?v= 换视频后加 1，避免头显用缓存的旧视频
 const VOLUME_GAIN   = 2.5;   // 显露比例 × 这个数 = 音量
 const VOLUME_CURVE  = 1.5;   // >1：小洞时声音更轻
 const MAX_VOLUME    = 1.0;   // 最大音量（0~1）
@@ -43,6 +43,12 @@ const PANEL_ANGLE   = 150;   // 弧形幕布水平覆盖多少度（越大越需
 const PANEL_RADIUS  = 6;     // 幕布离观众多远（米），只影响立体感，不影响画面大小
 const PX_PER_DEGREE = 30;    // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
 const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制）
+
+// ---------- 性能（转头时闪烁 = 头显来不及画完一帧） ----------
+// 头显渲染分辨率：1 = 满分辨率，0.75 = 75%。还闪就再调低；画面颗粒感本来就强，降一点看不太出来。
+// 不用改代码也能试：网址后面加 ?scale=0.6
+const RENDER_SCALE  = parseFloat(new URLSearchParams(location.search).get("scale")) || 0.75;
+const FOVEATION     = 1;     // 视野边缘降低分辨率的程度：0 = 不降，1 = 最大（视野中心不受影响）
 // 声音只计算"正在看的那一块"露出了多少：以头部朝向为中心、和笔记本屏幕一样大的范围
 // （整块幕布有 150° 宽，按整块算的话一个洞只占 2% 左右，几乎听不到）
 const LISTEN_W      = 1920;  // 听觉范围宽度（像素，约 64°）
@@ -80,6 +86,8 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 1);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType("local"); // 原点 = 戴上头显时眼睛的位置
+renderer.xr.setFramebufferScaleFactor(RENDER_SCALE); // 必须在进入 VR 之前设置
+renderer.xr.setFoveation(FOVEATION);
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
@@ -543,7 +551,7 @@ window.addEventListener("resize", () => {
 function debugLines() {
   const g = gaze ? `${Math.round(gaze.x)}, ${Math.round(gaze.y)}` : "off panel";
   return [
-    `${VERSION}   gaze: ${g}   holes: ${holes.length}`,
+    `${VERSION}   fps: ${Math.round(fps)}   scale: ${RENDER_SCALE}   gaze: ${g}   holes: ${holes.length}`,
     `audio: ${audioCtx ? audioCtx.state : "not started"}   video: ${video.muted ? "MUTED" : "unmuted"}, ` +
       `${video.paused ? "PAUSED" : "playing"} ${video.currentTime.toFixed(1)}s`,
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
@@ -592,11 +600,14 @@ function drawHud() {
 // =====================================================
 let lastTime = performance.now();
 let frame = 0;
+let fps = 0;            // 实际帧率（Quest 2 应该是 72 左右，明显低于这个就是在掉帧）
 
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const k = Math.min((now - lastTime) / (1000 / 60), 4); // 相对 60fps 的帧数，保证不同刷新率下速度一致
+  const dt = now - lastTime;
+  const k = Math.min(dt / (1000 / 60), 4); // 相对 60fps 的帧数，保证不同刷新率下速度一致
   lastTime = now;
+  if (dt > 0) fps += (1000 / dt - fps) * 0.05;
 
   updateFixation(updateGaze(k), now);
   updateHoles(k);
@@ -609,6 +620,8 @@ renderer.setAnimationLoop(() => {
   if (showDebug) drawDebug();
   if (VR_DEBUG && frame % 10 === 0) drawHud();
 
+  // 视频新的一帧先单独上传到显卡，不挤在左眼的渲染过程里
+  if (renderer.initTexture) renderer.initTexture(videoTex);
   renderer.render(scene, camera);
 });
 
