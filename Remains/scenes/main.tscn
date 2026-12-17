@@ -1,0 +1,580 @@
+[gd_scene load_steps=36 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/desk_scene.tscn" id="1_desk"]
+[ext_resource type="PackedScene" path="res://scenes/room_scene.tscn" id="2_room"]
+[ext_resource type="PackedScene" path="res://scenes/hall_scene.tscn" id="3_hall"]
+[ext_resource type="PackedScene" path="res://scenes/choice_option.tscn" id="4_opt"]
+[ext_resource type="Script" path="res://scripts/game_director.gd" id="5_dir"]
+[ext_resource type="Script" path="res://scripts/world_framing.gd" id="6_frm"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="7_hud"]
+[ext_resource type="Script" path="res://scripts/dialogue_box.gd" id="8_dlg"]
+[ext_resource type="Script" path="res://scripts/sfx.gd" id="9_sfx"]
+[ext_resource type="Script" path="res://scripts/story_seven_mornings.gd" id="10_story"]
+[ext_resource type="Script" path="res://scripts/blink_label.gd" id="11_blink"]
+[ext_resource type="Texture2D" path="res://art/paper_grain.png" id="12_grain"]
+[ext_resource type="Texture2D" path="res://art/moon_crescent.png" id="13_moon"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="14_theme"]
+[ext_resource type="FontFile" path="res://fonts/Silkscreen-Regular.ttf" id="15_silk"]
+[ext_resource type="StyleBox" path="res://ui/plate_style.tres" id="16_plate"]
+[ext_resource type="StyleBox" path="res://ui/dialogue_box_style.tres" id="17_boxst"]
+[ext_resource type="StyleBox" path="res://ui/flame_tag_style.tres" id="18_ftag"]
+[ext_resource type="StyleBox" path="res://ui/me_tag_style.tres" id="19_mtag"]
+[ext_resource type="StyleBox" path="res://ui/log_panel_style.tres" id="20_logst"]
+[ext_resource type="AudioStream" path="res://audio/blip_flame.wav" id="21_blip_flame"]
+[ext_resource type="AudioStream" path="res://audio/blip_me.wav" id="22_blip_me"]
+[ext_resource type="AudioStream" path="res://audio/blip_narrator.wav" id="23_blip_narrator"]
+[ext_resource type="AudioStream" path="res://audio/choice_move.wav" id="24_choice_move"]
+[ext_resource type="AudioStream" path="res://audio/choice_confirm.wav" id="25_choice_confirm"]
+[ext_resource type="AudioStream" path="res://audio/boot_tick.wav" id="26_boot_tick"]
+[ext_resource type="AudioStream" path="res://audio/boot_chime.wav" id="27_boot_chime"]
+[ext_resource type="AudioStream" path="res://audio/day_card.wav" id="28_day_card"]
+[ext_resource type="AudioStream" path="res://audio/log_open.wav" id="29_log_open"]
+[ext_resource type="AudioStream" path="res://audio/flame_out.wav" id="30_flame_out"]
+[ext_resource type="AudioStream" path="res://audio/footstep.wav" id="31_footstep"]
+[ext_resource type="AudioStream" path="res://audio/knock.wav" id="32_knock"]
+[ext_resource type="AudioStream" path="res://audio/typing_clicks.tres" id="33_typeclicks"]
+[ext_resource type="AudioStream" path="res://audio/door_open.wav" id="34_door_open"]
+
+[sub_resource type="Gradient" id="Gradient_title"]
+colors = PackedColorArray(0.039, 0.043, 0.047, 0, 0.039, 0.043, 0.047, 0.7)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_title"]
+gradient = SubResource("Gradient_title")
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[node name="Main" type="Node" node_paths=PackedStringArray("story", "sfx", "framing", "desk_scene", "room_scene", "hall_scene", "laptop", "screen", "calendar", "player", "fade_rect", "hud", "dialogue", "title_screen", "day_card", "day_card_title", "day_card_date", "day_card_sub", "log_panel", "log_text", "end_screen", "desk_sound", "room_sound", "hall_sound", "flame_music", "room_door_open")]
+script = ExtResource("5_dir")
+story = NodePath("Story")
+sfx = NodePath("Sfx")
+framing = NodePath("WorldFraming")
+desk_scene = NodePath("GameWorld/DeskScene")
+room_scene = NodePath("GameWorld/RoomScene")
+hall_scene = NodePath("GameWorld/HallScene")
+laptop = NodePath("GameWorld/DeskScene/Laptop")
+screen = NodePath("GameWorld/DeskScene/LaptopScreen")
+calendar = NodePath("GameWorld/DeskScene/CalendarMarks")
+player = NodePath("GameWorld/RoomScene/Player")
+fade_rect = NodePath("ShaderLayer/Fade")
+hud = NodePath("UILayer/UIRoot/Hud")
+dialogue = NodePath("UILayer/UIRoot/DialogueBox")
+title_screen = NodePath("UILayer/UIRoot/TitleScreen")
+day_card = NodePath("UILayer/UIRoot/DayCard")
+day_card_title = NodePath("UILayer/UIRoot/DayCard/VBox/DayTitle")
+day_card_date = NodePath("UILayer/UIRoot/DayCard/VBox/DayDate")
+day_card_sub = NodePath("UILayer/UIRoot/DayCard/VBox/DaySub")
+log_panel = NodePath("UILayer/UIRoot/LogPanel")
+log_text = NodePath("UILayer/UIRoot/LogPanel/Margin/VBox/LogText")
+end_screen = NodePath("UILayer/UIRoot/EndScreen")
+desk_sound = NodePath("GameWorld/DeskScene")
+room_sound = NodePath("GameWorld/RoomScene")
+hall_sound = NodePath("GameWorld/HallScene")
+flame_music = NodePath("GameWorld/DeskScene/Sound/FlameMusic")
+room_door_open = NodePath("GameWorld/HallScene/DoorOpen")
+music_bpm = 118.0
+
+[node name="GameWorld" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="DeskScene" parent="GameWorld" instance=ExtResource("1_desk")]
+
+[node name="RoomScene" parent="GameWorld" instance=ExtResource("2_room")]
+visible = false
+
+[node name="HallScene" parent="GameWorld" instance=ExtResource("3_hall")]
+visible = false
+
+[node name="WorldFraming" type="Node" parent="." node_paths=PackedStringArray("world_layer")]
+script = ExtResource("6_frm")
+world_layer = NodePath("../GameWorld")
+
+[node name="ShaderLayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="PaperGrain" type="TextureRect" parent="ShaderLayer"]
+offset_right = 240.0
+offset_bottom = 180.0
+mouse_filter = 2
+texture = ExtResource("12_grain")
+
+[node name="Fade" type="ColorRect" parent="ShaderLayer"]
+offset_right = 240.0
+offset_bottom = 180.0
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+layer = 20
+
+[node name="UIRoot" type="Control" parent="UILayer"]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 240.0
+offset_bottom = 180.0
+mouse_filter = 2
+theme = ExtResource("14_theme")
+
+[node name="Hud" type="Control" parent="UILayer/UIRoot" node_paths=PackedStringArray("day_time_plate", "day_label", "time_label", "location_plate", "location_label", "token_plate", "token_label")]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("7_hud")
+day_time_plate = NodePath("DayTimePlate")
+day_label = NodePath("DayTimePlate/VBox/DayLabel")
+time_label = NodePath("DayTimePlate/VBox/TimeLabel")
+location_plate = NodePath("LocationPlate")
+location_label = NodePath("LocationPlate/LocationLabel")
+token_plate = NodePath("TokenPlate")
+token_label = NodePath("TokenPlate/TokenLabel")
+
+[node name="DayTimePlate" type="PanelContainer" parent="UILayer/UIRoot/Hud"]
+visible = false
+custom_minimum_size = Vector2(46, 0)
+layout_mode = 0
+offset_left = 6.0
+offset_top = 6.0
+offset_right = 52.0
+offset_bottom = 24.0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("16_plate")
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/Hud/DayTimePlate"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="DayLabel" type="Label" parent="UILayer/UIRoot/Hud/DayTimePlate/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_font_sizes/font_size = 6
+text = "Monday · Day 1"
+horizontal_alignment = 1
+
+
+[node name="TimeLabel" type="Label" parent="UILayer/UIRoot/Hud/DayTimePlate/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_font_sizes/font_size = 8
+text = "5:00 AM"
+horizontal_alignment = 1
+
+
+[node name="LocationPlate" type="PanelContainer" parent="UILayer/UIRoot/Hud"]
+visible = false
+custom_minimum_size = Vector2(40, 0)
+layout_mode = 0
+offset_left = 9.0
+offset_top = 28.0
+offset_right = 49.0
+offset_bottom = 36.0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("16_plate")
+
+[node name="LocationLabel" type="Label" parent="UILayer/UIRoot/Hud/LocationPlate"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_font_sizes/font_size = 5
+text = "Bedroom"
+horizontal_alignment = 1
+
+
+[node name="TokenPlate" type="PanelContainer" parent="UILayer/UIRoot/Hud"]
+visible = false
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -50.0
+offset_top = 6.0
+offset_right = -6.0
+offset_bottom = 14.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("16_plate")
+
+[node name="TokenLabel" type="Label" parent="UILayer/UIRoot/Hud/TokenPlate"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_font_sizes/font_size = 5
+text = "Tokens 7.0%"
+horizontal_alignment = 1
+
+
+[node name="DialogueBox" type="Control" parent="UILayer/UIRoot" node_paths=PackedStringArray("sfx", "frame", "body_label", "choice_list", "name_tag", "name_label", "more_anchor", "hint_box", "hint_label")]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("8_dlg")
+sfx = NodePath("../../../Sfx")
+option_scene = ExtResource("4_opt")
+frame = NodePath("Frame")
+body_label = NodePath("Frame/VBox/BodyLabel")
+choice_list = NodePath("Frame/VBox/ChoiceList")
+name_tag = NodePath("Frame/TagAnchor/NameTag")
+name_label = NodePath("Frame/TagAnchor/NameTag/NameLabel")
+more_anchor = NodePath("Frame/MoreAnchor")
+hint_box = NodePath("HintBox")
+hint_label = NodePath("HintBox/HintLabel")
+flame_text_color = Color(0.1216, 0.1725, 0.6039, 1)
+me_text_color = Color(0.03922, 0.04314, 0.04706, 1)
+narrator_text_color = Color(0.2275, 0.2745, 0.251, 1)
+flame_tag_style = ExtResource("18_ftag")
+me_tag_style = ExtResource("19_mtag")
+
+[node name="Frame" type="PanelContainer" parent="UILayer/UIRoot/DialogueBox"]
+custom_minimum_size = Vector2(220, 36)
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = -43.0
+offset_right = -10.0
+offset_bottom = -7.0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("17_boxst")
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/DialogueBox/Frame"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="BodyLabel" type="Label" parent="UILayer/UIRoot/DialogueBox/Frame/VBox"]
+custom_minimum_size = Vector2(204, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_constants/line_spacing = 0
+autowrap_mode = 3
+
+[node name="ChoiceList" type="VBoxContainer" parent="UILayer/UIRoot/DialogueBox/Frame/VBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="TagAnchor" type="Node2D" parent="UILayer/UIRoot/DialogueBox/Frame"]
+position = Vector2(6, -8)
+
+[node name="NameTag" type="PanelContainer" parent="UILayer/UIRoot/DialogueBox/Frame/TagAnchor"]
+offset_right = 24.0
+offset_bottom = 7.0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("18_ftag")
+
+[node name="NameLabel" type="Label" parent="UILayer/UIRoot/DialogueBox/Frame/TagAnchor/NameTag"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.8784, 0.8118, 1)
+theme_override_font_sizes/font_size = 5
+text = "FLAME"
+
+[node name="MoreAnchor" type="Node2D" parent="UILayer/UIRoot/DialogueBox/Frame"]
+visible = false
+position = Vector2(209, 29)
+
+[node name="Triangle" type="Polygon2D" parent="UILayer/UIRoot/DialogueBox/Frame/MoreAnchor"]
+color = Color(0.03922, 0.04314, 0.04706, 1)
+polygon = PackedVector2Array(-4, 0, 4, 0, 0, 4)
+
+[node name="HintBox" type="PanelContainer" parent="UILayer/UIRoot/DialogueBox"]
+visible = false
+layout_mode = 0
+offset_left = 80.0
+offset_top = 8.0
+offset_right = 232.0
+offset_bottom = 24.0
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("17_boxst")
+
+[node name="HintLabel" type="Label" parent="UILayer/UIRoot/DialogueBox/HintBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.2275, 0.2745, 0.251, 1)
+theme_override_font_sizes/font_size = 8
+text = "Hold → (or click) to walk to the door."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="TitleScreen" type="Control" parent="UILayer/UIRoot"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Shade" type="TextureRect" parent="UILayer/UIRoot/TitleScreen"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("GradientTexture2D_title")
+expand_mode = 1
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/TitleScreen"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 0
+
+[node name="TitleLabel" type="Label" parent="UILayer/UIRoot/TitleScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.8784, 0.8118, 1)
+theme_override_font_sizes/font_size = 15
+text = "SMALL\nHOURS"
+horizontal_alignment = 1
+theme_override_colors/font_shadow_color = Color(0.1804, 0.2588, 0.7765, 1)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_constants/line_spacing = 0
+theme_override_fonts/font = ExtResource("15_silk")
+
+[node name="SubLabel" type="Label" parent="UILayer/UIRoot/TitleScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5412, 0.5961, 0.5255, 1)
+theme_override_font_sizes/font_size = 7
+text = "a conversation, seven mornings long"
+horizontal_alignment = 1
+
+
+[node name="Spacer" type="Control" parent="UILayer/UIRoot/TitleScreen/VBox"]
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="PressLabel" type="Label" parent="UILayer/UIRoot/TitleScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.8784, 0.8118, 1)
+theme_override_font_sizes/font_size = 6
+text = "click or press Enter"
+horizontal_alignment = 1
+script = ExtResource("11_blink")
+
+[node name="JumpLabel" type="Label" parent="UILayer/UIRoot/TitleScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3569, 0.4157, 0.3725, 1)
+theme_override_font_sizes/font_size = 5
+text = "demo: press 1–7 to jump to a day"
+horizontal_alignment = 1
+
+
+[node name="DayCard" type="ColorRect" parent="UILayer/UIRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.03922, 0.04314, 0.04706, 1)
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/DayCard"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 0
+
+[node name="Moon" type="TextureRect" parent="UILayer/UIRoot/DayCard/VBox"]
+custom_minimum_size = Vector2(0, 16)
+layout_mode = 2
+mouse_filter = 2
+texture = ExtResource("13_moon")
+stretch_mode = 3
+
+[node name="DayTitle" type="Label" parent="UILayer/UIRoot/DayCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.8784, 0.8118, 1)
+theme_override_font_sizes/font_size = 16
+text = "DAY 1"
+horizontal_alignment = 1
+theme_override_fonts/font = ExtResource("15_silk")
+
+[node name="DayDate" type="Label" parent="UILayer/UIRoot/DayCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5412, 0.5961, 0.5255, 1)
+theme_override_font_sizes/font_size = 8
+text = "Monday · 5:00 AM"
+horizontal_alignment = 1
+
+
+[node name="Gap" type="Control" parent="UILayer/UIRoot/DayCard/VBox"]
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="DaySub" type="Label" parent="UILayer/UIRoot/DayCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.1804, 0.2588, 0.7765, 1)
+theme_override_font_sizes/font_size = 6
+text = "one hour, the same as always"
+horizontal_alignment = 1
+
+
+[node name="LogPanel" type="Panel" parent="UILayer/UIRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = ExtResource("20_logst")
+
+[node name="Margin" type="MarginContainer" parent="UILayer/UIRoot/LogPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/LogPanel/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="LogHeader" type="Label" parent="UILayer/UIRoot/LogPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.03922, 0.04314, 0.04706, 1)
+theme_override_font_sizes/font_size = 6
+text = "LOG · 5:00 AM SESSIONS"
+horizontal_alignment = 1
+horizontal_alignment = 0
+
+[node name="Rule" type="ColorRect" parent="UILayer/UIRoot/LogPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.03922, 0.04314, 0.04706, 1)
+
+[node name="LogText" type="RichTextLabel" parent="UILayer/UIRoot/LogPanel/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_colors/default_color = Color(0.2275, 0.2745, 0.251, 1)
+theme_override_font_sizes/normal_font_size = 6
+bbcode_enabled = true
+scroll_active = false
+
+[node name="LogFoot" type="Label" parent="UILayer/UIRoot/LogPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3569, 0.4157, 0.3725, 1)
+theme_override_font_sizes/font_size = 5
+text = "▼ close"
+horizontal_alignment = 1
+horizontal_alignment = 2
+
+[node name="EndScreen" type="ColorRect" parent="UILayer/UIRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.03922, 0.04314, 0.04706, 1)
+
+[node name="VBox" type="VBoxContainer" parent="UILayer/UIRoot/EndScreen"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 0
+
+[node name="EndTitle" type="Label" parent="UILayer/UIRoot/EndScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.8784, 0.8118, 1)
+theme_override_font_sizes/font_size = 12
+text = "SMALL HOURS"
+horizontal_alignment = 1
+theme_override_fonts/font = ExtResource("15_silk")
+
+[node name="EndLine" type="RichTextLabel" parent="UILayer/UIRoot/EndScreen/VBox"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/default_color = Color(0.5412, 0.5961, 0.5255, 1)
+theme_override_font_sizes/normal_font_size = 8
+bbcode_enabled = true
+text = "[center]Someone else is [color=#e6e0cf]awake[/color].[/center]"
+fit_content = true
+scroll_active = false
+
+[node name="Gap" type="Control" parent="UILayer/UIRoot/EndScreen/VBox"]
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="EndSub" type="Label" parent="UILayer/UIRoot/EndScreen/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.1804, 0.2588, 0.7765, 1)
+theme_override_font_sizes/font_size = 6
+text = "thanks for playing the demo · click to play again"
+horizontal_alignment = 1
+
+
+[node name="Sfx" type="Node" parent="." node_paths=PackedStringArray("voices", "flame_voice", "typing_voice", "door_knock_voice")]
+script = ExtResource("9_sfx")
+flame_voice = NodePath("../GameWorld/DeskScene/Sound/FlameVoice")
+typing_voice = NodePath("../GameWorld/DeskScene/Sound/KeyboardTyping")
+door_knock_voice = NodePath("../GameWorld/RoomScene/Sound/DoorKnock")
+typing_clicks = ExtResource("33_typeclicks")
+voices = [NodePath("Voice1"), NodePath("Voice2"), NodePath("Voice3"), NodePath("Voice4")]
+blip_flame = ExtResource("21_blip_flame")
+blip_me = ExtResource("22_blip_me")
+blip_narrator = ExtResource("23_blip_narrator")
+choice_move = ExtResource("24_choice_move")
+choice_confirm = ExtResource("25_choice_confirm")
+boot_tick = ExtResource("26_boot_tick")
+boot_chime = ExtResource("27_boot_chime")
+day_card = ExtResource("28_day_card")
+log_open = ExtResource("29_log_open")
+flame_out = ExtResource("30_flame_out")
+footstep = ExtResource("31_footstep")
+knock = ExtResource("32_knock")
+door_open = ExtResource("34_door_open")
+
+[node name="Voice1" type="AudioStreamPlayer" parent="Sfx"]
+
+[node name="Voice2" type="AudioStreamPlayer" parent="Sfx"]
+
+[node name="Voice3" type="AudioStreamPlayer" parent="Sfx"]
+
+[node name="Voice4" type="AudioStreamPlayer" parent="Sfx"]
+
+[node name="Story" type="Node" parent="." node_paths=PackedStringArray("d")]
+script = ExtResource("10_story")
+d = NodePath("..")

@@ -1,0 +1,48 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/scene_sound.gd" id="5_sound"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_outside.wav" id="6_city"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_knocks.wav" id="7_knocks"]
+[ext_resource type="Texture2D" path="res://art/room_sky.png" id="1_sky"]
+[ext_resource type="Texture2D" path="res://art/room_foreground.png" id="2_fg"]
+[ext_resource type="Script" path="res://scripts/player.gd" id="4_player"]
+
+[node name="RoomScene" type="Node2D" node_paths=PackedStringArray("ears", "ambience_players")]
+script = ExtResource("5_sound")
+ears = NodePath("Ears")
+ambience_players = [NodePath("Sound/CityAmbience"), NodePath("Sound/DoorKnocks")]
+
+[node name="RoomView" type="Node2D" parent="."]
+
+[node name="RoomSky" type="Sprite2D" parent="RoomView"]
+texture = ExtResource("1_sky")
+centered = false
+
+[node name="RoomForeground" type="Sprite2D" parent="RoomView"]
+texture = ExtResource("2_fg")
+centered = false
+
+[node name="Player" type="Node2D" parent="." node_paths=PackedStringArray("view", "ears")]
+position = Vector2(126, 150)
+script = ExtResource("4_player")
+view = NodePath("../RoomView")
+ears = NodePath("../Ears")
+door_focus = Vector2(202, 101)
+max_zoom = 1.6
+
+[node name="Ears" type="AudioListener2D" parent="."]
+position = Vector2(120, 175)
+
+[node name="Sound" type="Node2D" parent="."]
+
+[node name="CityAmbience" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(120, 46)
+stream = ExtResource("6_city")
+volume_db = -6
+bus = &"Ambience"
+
+[node name="DoorKnocks" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(202, 100)
+stream = ExtResource("7_knocks")
+volume_db = -8
+bus = &"Ambience"

@@ -1,0 +1,90 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/scene_sound.gd" id="9_sound"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_outside.wav" id="10_city"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_knocks.wav" id="11_knocks"]
+[ext_resource type="AudioStream" path="res://audio/bgm_flame.wav" id="12_flame"]
+[ext_resource type="Texture2D" path="res://art/desk_sky.png" id="1_sky"]
+[ext_resource type="Texture2D" path="res://art/desk_foreground.png" id="2_fg"]
+[ext_resource type="Texture2D" path="res://art/desk_screen_glow.png" id="3_glow"]
+[ext_resource type="Resource" path="res://data/palette.tres" id="4_pal"]
+[ext_resource type="Script" path="res://scripts/window_lights.gd" id="5_lights"]
+[ext_resource type="Script" path="res://scripts/calendar_marks.gd" id="6_cal"]
+[ext_resource type="Script" path="res://scripts/laptop.gd" id="7_laptop"]
+[ext_resource type="Script" path="res://scripts/laptop_screen.gd" id="8_screen"]
+
+[node name="DeskScene" type="Node2D" node_paths=PackedStringArray("ears", "ambience_players")]
+script = ExtResource("9_sound")
+ears = NodePath("Ears")
+ambience_players = [NodePath("Sound/CityAmbience"), NodePath("Sound/DistantKnocks")]
+
+[node name="DeskSky" type="Sprite2D" parent="."]
+texture = ExtResource("1_sky")
+centered = false
+
+[node name="WindowLights" type="Node2D" parent="."]
+position = Vector2(16, 14)
+script = ExtResource("5_lights")
+palette = ExtResource("4_pal")
+
+[node name="DeskForeground" type="Sprite2D" parent="."]
+texture = ExtResource("2_fg")
+centered = false
+
+[node name="CalendarMarks" type="Node2D" parent="."]
+position = Vector2(28, 95)
+script = ExtResource("6_cal")
+palette = ExtResource("4_pal")
+
+[node name="ScreenGlow" type="Sprite2D" parent="."]
+modulate = Color(1, 1, 1, 0)
+texture = ExtResource("3_glow")
+centered = false
+
+[node name="Laptop" type="Node2D" parent="."]
+position = Vector2(125, 116)
+script = ExtResource("7_laptop")
+palette = ExtResource("4_pal")
+
+[node name="LaptopScreen" type="Node2D" parent="." node_paths=PackedStringArray("laptop", "glow_sprite")]
+position = Vector2(128, 80)
+script = ExtResource("8_screen")
+palette = ExtResource("4_pal")
+laptop = NodePath("../Laptop")
+glow_sprite = NodePath("../ScreenGlow")
+
+[node name="Ears" type="AudioListener2D" parent="."]
+position = Vector2(150, 160)
+
+[node name="Sound" type="Node2D" parent="."]
+
+[node name="CityAmbience" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(58, 44)
+stream = ExtResource("10_city")
+volume_db = -6
+bus = &"Ambience"
+
+[node name="DistantKnocks" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(330, 110)
+stream = ExtResource("11_knocks")
+volume_db = -10
+bus = &"Ambience"
+
+[node name="FlameMusic" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(150, 96)
+stream = ExtResource("12_flame")
+volume_db = -4
+bus = &"Flame"
+
+[node name="FlameVoice" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(150, 96)
+
+volume_db = 0
+bus = &"Flame"
+max_polyphony = 4
+[node name="KeyboardTyping" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(150, 119)
+
+volume_db = -2
+bus = &"Typing"
+max_polyphony = 4

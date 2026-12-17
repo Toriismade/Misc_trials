@@ -1,0 +1,82 @@
+class_name Player
+extends Node2D
+## 结尾在卧室里走向门口的小人。节点 position.y = 脚底所在高度，position.x = 左边缘。
+
+signal reached_door
+signal stepped
+
+@export var palette: FlamePalette
+@export var pixel_scale := 2
+@export var walk_speed := 30.0          ## 像素/秒
+@export var min_x := 84.0
+@export var door_x := 186.0             ## 走到这里触发 reached_door
+@export var step_interval_sec := 0.18
+
+## 由剧情脚本打开；打开后按 → / D 或点击即可走
+var walking_enabled := false
+var auto_walk := false
+
+const BODY := [
+	"...hhhh...", "..hhhhhh..", ".hhhhhhhh.", ".hhhhhfhh.", ".hhhffefh.", "..hfffff..", "...ffff...", "....ff....",
+	"..ssssss..", ".ssssssss.", ".ssssssss.", ".sfssssss.", "..ssssss..", "..pppppp..",
+]
+const LEGS := [
+	["..pp..pp..", "..pp..pp..", "..pp..pp..", "..bb..bb.."],
+	["...pppp...", "...pp.pp..", "..pp...pp.", "..bb...bb."],
+]
+
+var _frame := 0
+var _acc := 0.0
+var _done := false
+
+
+func _colors() -> Dictionary:
+	return {"h": palette.b1, "f": palette.s4, "e": palette.k, "s": palette.b2, "p": palette.s1, "b": palette.k}
+
+
+func start_walk() -> void:
+	walking_enabled = true
+	auto_walk = false
+	_done = false
+
+
+func _process(delta: float) -> void:
+	if not walking_enabled:
+		return
+	var dir := 0
+	if auto_walk or Input.is_action_pressed("walk_right"):
+		dir = 1
+	elif Input.is_action_pressed("walk_left"):
+		dir = -1
+	if dir != 0:
+		position.x = maxf(min_x, position.x + dir * walk_speed * delta)
+		_acc += delta
+		if _acc > step_interval_sec:
+			_acc = 0.0
+			_frame ^= 1
+			if _frame == 1:
+				stepped.emit()
+			queue_redraw()
+	elif _frame != 0:
+		_frame = 0
+		queue_redraw()
+	if position.x >= door_x and not _done:
+		_done = true
+		walking_enabled = false
+		_frame = 0
+		queue_redraw()
+		reached_door.emit()
+
+
+func _draw() -> void:
+	if palette == null:
+		return
+	var rows: Array = BODY + LEGS[_frame]
+	var cols := _colors()
+	var top := -rows.size() * pixel_scale
+	for j in rows.size():
+		var row: String = rows[j]
+		for i in row.length():
+			var ch := row[i]
+			if ch != ".":
+				draw_rect(Rect2(i * pixel_scale, top + j * pixel_scale, pixel_scale, pixel_scale), cols[ch])

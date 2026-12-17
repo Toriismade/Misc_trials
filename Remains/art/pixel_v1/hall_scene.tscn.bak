@@ -1,0 +1,46 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/scene_sound.gd" id="4_sound"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_outside.wav" id="5_city"]
+[ext_resource type="AudioStream" path="res://audio/bgm_ambience_knocks.wav" id="6_knocks"]
+[ext_resource type="AudioStream" path="res://audio/knock.wav" id="7_knock"]
+[ext_resource type="Texture2D" path="res://art/hallway.png" id="1_hall"]
+[ext_resource type="Resource" path="res://data/palette.tres" id="2_pal"]
+[ext_resource type="Script" path="res://scripts/lamp_flicker.gd" id="3_lamp"]
+
+[node name="HallScene" type="Node2D" node_paths=PackedStringArray("ears", "ambience_players")]
+script = ExtResource("4_sound")
+ears = NodePath("Ears")
+ambience_players = [NodePath("Sound/CityAmbience"), NodePath("Sound/DoorKnocks")]
+
+[node name="Hallway" type="Sprite2D" parent="."]
+texture = ExtResource("1_hall")
+centered = false
+
+[node name="LampFlicker" type="Node2D" parent="."]
+position = Vector2(112, 7)
+script = ExtResource("3_lamp")
+palette = ExtResource("2_pal")
+
+[node name="Ears" type="AudioListener2D" parent="."]
+position = Vector2(120, 170)
+
+[node name="Sound" type="Node2D" parent="."]
+
+[node name="CityAmbience" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(120, -80)
+stream = ExtResource("5_city")
+volume_db = -12
+bus = &"Ambience"
+
+[node name="DoorKnocks" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(120, 100)
+stream = ExtResource("6_knocks")
+volume_db = -6
+bus = &"Ambience"
+
+[node name="DoorKnock" type="AudioStreamPlayer2D" parent="Sound"]
+position = Vector2(120, 100)
+stream = ExtResource("7_knock")
+volume_db = 0
+bus = &"Ambience"

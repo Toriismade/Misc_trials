@@ -1,0 +1,24 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/choice_option.gd" id="1_opt"]
+
+[node name="ChoiceOption" type="MarginContainer" node_paths=PackedStringArray("label", "arrow")]
+custom_minimum_size = Vector2(0, 9)
+mouse_filter = 0
+theme_override_constants/margin_left = 9
+script = ExtResource("1_opt")
+label = NodePath("Text")
+arrow = NodePath("Arrow")
+normal_color = Color(0.3569, 0.4157, 0.3725, 1)
+selected_color = Color(0.03922, 0.04314, 0.04706, 1)
+
+[node name="Text" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3569, 0.4157, 0.3725, 1)
+autowrap_mode = 3
+
+[node name="Arrow" type="Polygon2D" parent="."]
+visible = false
+position = Vector2(1, 2.5)
+color = Color(0.1804, 0.2588, 0.7765, 1)
+polygon = PackedVector2Array(0, 0, 4, 3, 0, 6)

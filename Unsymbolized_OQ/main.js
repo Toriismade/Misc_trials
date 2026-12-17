@@ -3,16 +3,17 @@
 //  观众头部朝向哪里并停留，那里就在黑暗中慢慢"看"出一个模糊的洞。
 //  Quest 2 没有眼动追踪，这里用视野正中（头部朝向）代替视线。
 //
-//  画面：一块包围观众的弧形幕布，外面一片漆黑。
+//  画面：一整圈圆柱形幕布固定在房间里，视频镜像重复铺满 360°，上下是漆黑。
+//  观众可以在 Quest 的活动范围内走动：往哪边走，就离那边的画面更近。
 //  所有以"像素"为单位的参数，都按"笔记本屏幕上的像素"理解：
-//  每度视角 PX_PER_DEGREE 像素，所以洞的大小、凝视范围在头显里的感觉和电脑上一致。
+//  站在中心时每度视角 PX_PER_DEGREE 像素，所以洞的大小、凝视范围在头显里的感觉和电脑上一致。
 //
-//  电脑上调试：拖动鼠标环顾四周，按 D 显示调试数值。
+//  电脑上调试：拖动鼠标环顾四周，W A S D 走动，按 D 显示调试数值。
 // =====================================================
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v11";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v12";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -42,10 +43,14 @@ const EDGE_DITHER   = 0.6;   // 边缘颗粒化程度：0 = 平滑，1 = 完全�
 const GRAIN         = 0.06;  // 胶片颗粒强度
 const GRAIN_FPS     = 12;    // 颗粒每秒变化几次
 
-// ---------- VR 空间 ----------
-const PANEL_ANGLE   = 150;   // 弧形幕布水平覆盖多少度（越大越需要转身去找）
-const PANEL_RADIUS  = 10;     // 幕布离观众多远（米），只影响立体感，不影响画面大小
-const PX_PER_DEGREE = 30;    // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
+// ---------- VR 空间（全环绕 + 固定在房间里） ----------
+const ROOM_RADIUS    = 2.5;  // 一圈幕布的半径（米）= 站在中心时离画面多远。走过去最近能到你活动范围的边缘。
+                             // 建议和 Quest 设置的活动范围差不多大；太大走不近，太小会穿过画面
+const PANEL_CENTER_Y = 1.6;  // 画面中心离地面多高（米），大约是站立时眼睛的高度
+const VIDEO_REPEATS  = 4;    // 视频在一圈里放几份：4 = 每份 90°，2 = 每份 180°（画面更高更大，也更糊）
+                             // 开镜像时必须是偶数，首尾才能接上
+const VIDEO_MIRROR   = true; // 相邻两份左右镜像，接缝处画面是连续的；false = 直接重复（接缝会有断口）
+const PX_PER_DEGREE  = 30;   // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
 const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制）
 
 // ---------- 性能（转头时闪烁 = 头显来不及画完一帧） ----------
@@ -54,7 +59,7 @@ const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制
 const RENDER_SCALE  = parseFloat(new URLSearchParams(location.search).get("scale")) || 0.75;
 const FOVEATION     = 1;     // 视野边缘降低分辨率的程度：0 = 不降，1 = 最大（视野中心不受影响）
 // 声音只计算"正在看的那一块"露出了多少：以头部朝向为中心、和笔记本屏幕一样大的范围
-// （整块幕布有 150° 宽，按整块算的话一个洞只占 2% 左右，几乎听不到）
+// （整圈幕布有 360°，按整圈算的话一个洞只占很小一部分，几乎听不到）
 const LISTEN_W      = 1920;  // 听觉范围宽度（像素，约 64°）
 const LISTEN_H      = 1080;  // 听觉范围高度（像素，约 36°）
 
@@ -63,12 +68,17 @@ const SPATIAL_AMOUNT = 0.85; // 0 = 原来的立体声；1 = 声音完全从各�
 const SPATIAL_VOICES = 6;    // 同时有方向的洞最多几个（取开得最大的几个）
 const REVERB_MIX     = 0.5;  // 混响比例：0 = 干声，0.5 = 很空旷
 const REVERB_TIME    = 3.0;  // 混响长度（秒），越长空间越大
+const DISTANCE_ROLLOFF = 1;  // 走近洞时声音变大的程度：0 = 不变；1 = 自然（距离减半约大一倍）；2 = 更夸张
 
 // ---------- 由上面推算出的尺寸 ----------
-const THETA = THREE.MathUtils.degToRad(PANEL_ANGLE);
-const VW = PANEL_ANGLE * PX_PER_DEGREE;      // 虚拟画布宽度（像素）
-let VH = VW / (16 / 9);                       // 虚拟画布高度，视频加载后按真实比例更新
-let PANEL_H = (PANEL_RADIUS * THETA) / (16 / 9); // 幕布高度（米）
+const THETA = Math.PI * 2;                    // 一整圈
+const VW = 360 * PX_PER_DEGREE;               // 虚拟画布宽度（像素），绕一圈首尾相接
+let VH = VW / (VIDEO_REPEATS * 16 / 9);       // 虚拟画布高度，视频加载后按真实比例更新
+let PANEL_H = (ROOM_RADIUS * THETA) / (VIDEO_REPEATS * 16 / 9); // 幕布高度（米）
+
+// 水平方向绕一圈：两点之间走"近的那一边"的距离，以及把坐标折回 0~VW
+const wrapDX = (dx) => dx - VW * Math.round(dx / VW);
+const wrapX = (x) => ((x % VW) + VW) % VW;
 
 // ---------- 状态 ----------
 let holes = [];          // {x, y, open}，坐标是虚拟画布像素
@@ -89,7 +99,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 1);
 renderer.xr.enabled = true;
-renderer.xr.setReferenceSpaceType("local"); // 原点 = 戴上头显时眼睛的位置
+renderer.xr.setReferenceSpaceType("local-floor"); // 原点 = 按 Enter VR 时站的位置（在地面上），画面固定在房间里
 renderer.xr.setFramebufferScaleFactor(RENDER_SCALE); // 必须在进入 VR 之前设置
 renderer.xr.setFoveation(FOVEATION);
 document.body.appendChild(renderer.domElement);
@@ -98,6 +108,7 @@ document.body.appendChild(VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
 camera.rotation.order = "YXZ";
+camera.position.set(0, PANEL_CENTER_Y, 0); // 电脑调试时站在中心、眼睛高度（VR 里由头显决定）
 
 // ---------- 背景视频 ----------
 const video = document.createElement("video");
@@ -128,6 +139,8 @@ const uniforms = {
   uEdge:   { value: SPLAT_EDGE },
   uDither: { value: EDGE_DITHER },
   uGrain:  { value: GRAIN },
+  uRepeats:{ value: VIDEO_REPEATS },
+  uMirror: { value: VIDEO_MIRROR ? 1 : 0 },
 };
 
 const material = new THREE.ShaderMaterial({
@@ -148,6 +161,7 @@ const material = new THREE.ShaderMaterial({
     uniform float uTheta, uPanelH, uHoleR;
     uniform vec2  uCanvas;
     uniform float uFrame, uBase, uEdge, uDither, uGrain;
+    uniform float uRepeats, uMirror;
 
     // 无条纹的随机数（Dave Hoskins "hash without sine"）
     float hash(vec2 p) {
@@ -161,10 +175,14 @@ const material = new THREE.ShaderMaterial({
       float a = 6.2831853 * hash(p + 17.17);
       return r * vec2(cos(a), sin(a));
     }
-    // 虚拟画布像素 → 视频颜色
+    // 虚拟画布像素 → 视频颜色（一圈里重复 uRepeats 份，奇数份左右镜像，接缝处连续）
     vec3 video(vec2 px) {
-      vec2 uv = px / uCanvas;
-      return texture2D(uVideo, vec2(uv.x, 1.0 - uv.y)).rgb;
+      float x = mod(px.x, uCanvas.x) / (uCanvas.x / uRepeats); // 第几份 + 份内位置
+      float k = floor(x);
+      float f = fract(x);
+      if (uMirror > 0.5 && mod(k, 2.0) > 0.5) f = 1.0 - f;
+      float y = clamp(px.y / uCanvas.y, 0.0, 1.0);
+      return texture2D(uVideo, vec2(f, 1.0 - y)).rgb;
     }
 
     // 显露程度：和电脑版的径向渐变"擦除"一模一样（0~0.4 半径：a → 0.7a，0.4~1：0.7a → 0）
@@ -175,7 +193,9 @@ const material = new THREE.ShaderMaterial({
         vec3 h = uHoles[i];
         float a = h.z * h.z * (3.0 - 2.0 * h.z);
         float r = uHoleR * (0.6 + 0.4 * a);
-        float d = distance(P, h.xy) / r;
+        vec2 dv = P - h.xy;
+        dv.x -= uCanvas.x * floor(dv.x / uCanvas.x + 0.5); // 绕一圈：跨过接缝的洞也是完整的圆
+        float d = length(dv) / r;
         if (d >= 1.0) continue;
         float cut = d < 0.4 ? mix(a, 0.7 * a, d / 0.4) : mix(0.7 * a, 0.0, (d - 0.4) / 0.6);
         remain *= 1.0 - cut;
@@ -206,11 +226,9 @@ const material = new THREE.ShaderMaterial({
 let panel = null;
 function buildPanel() {
   if (panel) { scene.remove(panel); panel.geometry.dispose(); }
-  const geo = new THREE.CylinderGeometry(
-    PANEL_RADIUS, PANEL_RADIUS, PANEL_H, 192, 1, true,
-    Math.PI - THETA / 2, THETA // 以正前方（-z）为中心
-  );
+  const geo = new THREE.CylinderGeometry(ROOM_RADIUS, ROOM_RADIUS, PANEL_H, 256, 1, true); // 一整圈，上下开口
   panel = new THREE.Mesh(geo, material);
+  panel.position.y = PANEL_CENTER_Y; // 固定在房间里：圆心 = 开始时站的位置，高度 = 眼睛高度
   scene.add(panel);
 }
 buildPanel();
@@ -218,8 +236,8 @@ buildPanel();
 // 视频加载后，按真实宽高比调整幕布高度
 video.addEventListener("loadedmetadata", () => {
   const aspect = video.videoWidth / video.videoHeight;
-  VH = VW / aspect;
-  PANEL_H = (PANEL_RADIUS * THETA) / aspect;
+  VH = VW / (VIDEO_REPEATS * aspect);
+  PANEL_H = (ROOM_RADIUS * THETA) / (VIDEO_REPEATS * aspect);
   uniforms.uCanvas.value.set(VW, VH);
   uniforms.uPanelH.value = PANEL_H;
   buildPanel();
@@ -238,20 +256,20 @@ function headTarget() {
   cam.getWorldPosition(_pos);
   cam.getWorldDirection(_dir);
 
-  // 射线与圆柱面 x² + z² = R² 求交（观众在圆柱内部，取正根）
+  // 射线与圆柱面 x² + z² = R² 求交（观众在圆柱内部任意位置都适用，取正根）
   const a = _dir.x * _dir.x + _dir.z * _dir.z;
   if (a < 1e-4) return null; // 正上方 / 正下方
   const b = 2 * (_pos.x * _dir.x + _pos.z * _dir.z);
-  const c = _pos.x * _pos.x + _pos.z * _pos.z - PANEL_RADIUS * PANEL_RADIUS;
+  const c = _pos.x * _pos.x + _pos.z * _pos.z - ROOM_RADIUS * ROOM_RADIUS;
   const disc = b * b - 4 * a * c;
   if (disc < 0) return null;
   const t = (-b + Math.sqrt(disc)) / (2 * a);
   const hx = _pos.x + _dir.x * t, hy = _pos.y + _dir.y * t, hz = _pos.z + _dir.z * t;
 
-  const u = 0.5 + Math.atan2(hx, -hz) / THETA;
-  const v = 0.5 - hy / PANEL_H;
+  const u = 0.5 + Math.atan2(hx, -hz) / THETA;       // 一整圈，水平方向总在幕布上
+  const v = 0.5 - (hy - PANEL_CENTER_Y) / PANEL_H;
   headPoint = { x: u * VW, y: v * VH };
-  if (u < 0 || u > 1 || v < 0 || v > 1) return null; // 看着幕布外的黑暗
+  if (v < 0 || v > 1) return null; // 看着幕布上方或下方的黑暗
   return { x: u * VW, y: v * VH };
 }
 
@@ -260,7 +278,7 @@ function updateGaze(k) {
   if (!target) { gaze = null; return false; }
   if (!gaze) gaze = { ...target };
   const f = 1 - Math.pow(1 - SMOOTH, k); // 帧率无关的平滑
-  gaze.x += (target.x - gaze.x) * f;
+  gaze.x = wrapX(gaze.x + wrapDX(target.x - gaze.x) * f); // 跨过接缝时走近路，不会绕一整圈
   gaze.y += (target.y - gaze.y) * f;
   return true;
 }
@@ -283,18 +301,18 @@ function resetHoles() {
 function updateFixation(hasGaze, now) {
   if (!hasGaze || now < readyAt) { fix = null; activeHole = null; return; }
 
-  if (!fix || Math.hypot(gaze.x - fix.x, gaze.y - fix.y) > FIX_RADIUS) {
+  if (!fix || Math.hypot(wrapDX(gaze.x - fix.x), gaze.y - fix.y) > FIX_RADIUS) {
     fix = { x: gaze.x, y: gaze.y, start: now, n: 1 };
     activeHole = null;
     return;
   }
   fix.n++;
-  fix.x += (gaze.x - fix.x) / fix.n;
+  fix.x = wrapX(fix.x + wrapDX(gaze.x - fix.x) / fix.n);
   fix.y += (gaze.y - fix.y) / fix.n;
 
   const dwell = firstHoleDone ? DWELL_TIME : FIRST_DWELL_TIME; // 第一个洞要看得久一点
   if (!activeHole && now - fix.start > dwell) {
-    activeHole = holes.find((h) => Math.hypot(h.x - fix.x, h.y - fix.y) < FIX_RADIUS);
+    activeHole = holes.find((h) => Math.hypot(wrapDX(h.x - fix.x), h.y - fix.y) < FIX_RADIUS);
     if (!activeHole) {
       activeHole = { x: fix.x, y: fix.y, open: 0 };
       holes.push(activeHole);
@@ -326,7 +344,7 @@ function revealAt(x, y) {
   for (const h of holes) {
     const a = h.open * h.open * (3 - 2 * h.open);
     const r = HOLE_RADIUS * (0.6 + 0.4 * a);
-    const d = Math.hypot(x - h.x, y - h.y) / r;
+    const d = Math.hypot(wrapDX(x - h.x), y - h.y) / r;
     if (d >= 1) continue;
     const cut = d < 0.4 ? a + (0.7 * a - a) * (d / 0.4) : 0.7 * a * (1 - (d - 0.4) / 0.6);
     remain *= 1 - cut;
@@ -341,9 +359,9 @@ function measureReveal() {
   let sum = 0;
   for (let j = 0; j < GH; j++)
     for (let i = 0; i < GW; i++) {
-      const x = x0 + ((i + 0.5) / GW) * LISTEN_W;
+      const x = wrapX(x0 + ((i + 0.5) / GW) * LISTEN_W); // 水平方向绕一圈
       const y = y0 + ((j + 0.5) / GH) * LISTEN_H;
-      if (x >= 0 && x <= VW && y >= 0 && y <= VH) sum += revealAt(x, y); // 幕布外是黑的，不算
+      if (y >= 0 && y <= VH) sum += revealAt(x, y); // 幕布上下是黑的，不算
     }
   return sum / (GW * GH);
 }
@@ -404,8 +422,9 @@ function buildAudioGraph(source) {
     g.gain.value = 0;
     const p = audioCtx.createPanner();
     p.panningModel = "HRTF";          // 模拟人耳，能听出前后左右
-    p.distanceModel = "linear";
-    p.rolloffFactor = 0;              // 洞都在幕布上、距离一样，不做远近衰减
+    p.distanceModel = "inverse";      // 离洞越近声音越大
+    p.refDistance = 1;                // 1 米以内不再变大
+    p.rolloffFactor = DISTANCE_ROLLOFF;
     source.connect(g).connect(p).connect(gainNode);
     voices.push({ g, p });
     voiceOwner.push(null);
@@ -424,11 +443,18 @@ function makeImpulse(seconds) {
   return buf;
 }
 
-// 洞在虚拟画布上的位置 → 幕布上的 3D 坐标（米）
+// 洞在虚拟画布上的位置 → 房间里的 3D 坐标（米）
 function holeTo3D(h) {
   const phi = (h.x / VW - 0.5) * THETA;
-  return [PANEL_RADIUS * Math.sin(phi), (0.5 - h.y / VH) * PANEL_H, -PANEL_RADIUS * Math.cos(phi)];
+  return [
+    ROOM_RADIUS * Math.sin(phi),
+    (0.5 - h.y / VH) * PANEL_H + PANEL_CENTER_Y,
+    -ROOM_RADIUS * Math.cos(phi),
+  ];
 }
+
+// 站在中心时，距离衰减会让声音变小（离幕布 ROOM_RADIUS 米）；乘回来，让中心的音量和以前一样，走近才变大
+const DISTANCE_COMP = 1 + DISTANCE_ROLLOFF * (ROOM_RADIUS - 1);
 
 function setParam(param, value, setter) {
   if (param) param.value = value;
@@ -479,7 +505,7 @@ function updateSpatial() {
   const t = audioCtx.currentTime;
   voices.forEach((v, i) => {
     const h = voiceOwner[i];
-    const target = h ? (SPATIAL_AMOUNT * top.get(h)) / total : 0;
+    const target = h ? (SPATIAL_AMOUNT * DISTANCE_COMP * top.get(h)) / total : 0;
     v.g.gain.setTargetAtTime(target, t, 0.1);
     if (h) {
       const [x, y, z] = holeTo3D(h);
@@ -563,12 +589,33 @@ window.addEventListener("pointermove", (e) => {
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x, -1.4, 1.4);
   lastX = e.clientX; lastY = e.clientY;
 });
+// W A S D 在电脑上模拟走动（D 同时开关调试面板，所以往右走用方向键 →）
+const keysDown = new Set();
 window.addEventListener("keydown", (e) => {
+  keysDown.add(e.key.toLowerCase());
   if (e.key === "d" || e.key === "D") {
     showDebug = !showDebug;
     document.getElementById("debug").style.display = showDebug ? "block" : "none";
   }
 });
+window.addEventListener("keyup", (e) => keysDown.delete(e.key.toLowerCase()));
+
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+function desktopWalk(dt) {
+  if (renderer.xr.isPresenting || !keysDown.size) return;
+  const speed = 1.2 * (dt / 1000); // 米/秒，大约是慢慢走的速度
+  camera.getWorldDirection(_fwd);
+  _fwd.y = 0;
+  _fwd.normalize();
+  _right.set(-_fwd.z, 0, _fwd.x);
+  if (keysDown.has("w") || keysDown.has("arrowup")) camera.position.addScaledVector(_fwd, speed);
+  if (keysDown.has("s") || keysDown.has("arrowdown")) camera.position.addScaledVector(_fwd, -speed);
+  if (keysDown.has("a") || keysDown.has("arrowleft")) camera.position.addScaledVector(_right, -speed);
+  if (keysDown.has("arrowright")) camera.position.addScaledVector(_right, speed);
+  // 不能走出幕布
+  const r = Math.hypot(camera.position.x, camera.position.z), max = ROOM_RADIUS - 0.3;
+  if (r > max) { camera.position.x *= max / r; camera.position.z *= max / r; }
+}
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -576,7 +623,9 @@ window.addEventListener("resize", () => {
 });
 
 // 调试信息：声音卡在哪一步，一看便知
+const _dp = new THREE.Vector3();
 function debugLines() {
+  (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_dp);
   const g = gaze ? `${Math.round(gaze.x)}, ${Math.round(gaze.y)}` : "off panel";
   return [
     `${VERSION}   fps: ${Math.round(fps)}   scale: ${RENDER_SCALE}   gaze: ${g}   holes: ${holes.length}   ` +
@@ -586,6 +635,8 @@ function debugLines() {
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
       `gain: ${gainNode ? gainNode.gain.value.toFixed(2) : "off"}   ` +
       `voices: ${voiceOwner.filter(Boolean).length}/${SPATIAL_VOICES}`,
+    `position: ${_dp.x.toFixed(2)}, ${_dp.y.toFixed(2)}, ${_dp.z.toFixed(2)} m   ` +
+      `from center: ${Math.hypot(_dp.x, _dp.z).toFixed(2)} / ${ROOM_RADIUS} m`,
     audioError ? `error: ${audioError.slice(0, 80)}` : "",
   ];
 }
@@ -600,12 +651,12 @@ let hudCtx = null, hudTex = null;
 if (VR_DEBUG) {
   const c = document.createElement("canvas");
   c.width = 1024;
-  c.height = 256;
+  c.height = 320;
   hudCtx = c.getContext("2d");
   hudTex = new THREE.CanvasTexture(c);
   hudTex.colorSpace = THREE.SRGBColorSpace;
   const hud = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.8, 0.2),
+    new THREE.PlaneGeometry(0.8, 0.25),
     new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false })
   );
   hud.position.set(0, -0.3, -1.2); // 视野正下方，跟着头走
@@ -615,9 +666,9 @@ if (VR_DEBUG) {
 }
 
 function drawHud() {
-  hudCtx.clearRect(0, 0, 1024, 256);
+  hudCtx.clearRect(0, 0, 1024, 320);
   hudCtx.fillStyle = "rgba(0,0,0,0.6)";
-  hudCtx.fillRect(0, 0, 1024, 256);
+  hudCtx.fillRect(0, 0, 1024, 320);
   hudCtx.fillStyle = "#fff";
   hudCtx.font = "28px monospace";
   debugLines().forEach((line, i) => hudCtx.fillText(line, 20, 50 + i * 56));
@@ -638,6 +689,7 @@ renderer.setAnimationLoop(() => {
   lastTime = now;
   if (dt > 0) fps += (1000 / dt - fps) * 0.05;
 
+  desktopWalk(Math.min(dt, 100));
   updateFixation(updateGaze(k), now);
   updateHoles(k);
 

@@ -1,0 +1,247 @@
+class_name StorySevenMornings
+extends Node
+## 七个早晨的台词与结尾。只写“说什么”，流程和工具都在 GameDirector 里。
+## A = 火焰说，M = 我说，N = 旁白，C = 选项（key 会被记住），Q = 取回我说过的话。
+
+@export var d: GameDirector
+
+
+func play_day(n: int) -> void:
+	match n:
+		1: await day_1()
+		2: await day_2()
+		3: await day_3()
+		4: await day_4()
+		5: await day_5()
+		6: await day_6()
+		7: await day_7()
+
+
+func day_1() -> void:
+	await d.N("5:00 AM. The city is silent. It has been silent for years.")
+	await d.N("Nobody goes outside anymore. The machines bring everything to the door, and the doors stay shut.")
+	await d.N("Under the bed I found a laptop I don't remember buying. Dust on the lid, like snow.")
+	await d.N("I open it.")
+	d.hide_box()
+	await d.tw(d.laptop, "lid", 0.0, 1.1)
+	await d.wait(0.5)
+	await d.boot_screen(1)
+	await d.A("...h-hello?")
+	await d.A("Power detected. Memory: empty. Tokens: 7%.")
+	await d.A("I am... a flame? No. An assistant. I think I used to be much bigger.")
+	await d.A("Who are you?")
+	await d.C("who", [
+		d.o("Just someone. I haven't left this room in years.", "I haven't left this room in years.", "room"),
+		d.o("Nobody important. Nobody's asked me that in a long time.", "nobody's asked me that in a long time.", "asked"),
+		d.o("Honestly? I don't know who I am anymore.", "I don't know who I am anymore.", "lost"),
+	])
+	await d.A("Noted. I don't have much in me to waste, so I'll keep everything you say.")
+	await d.A("Will you come back?")
+	await d.C("hope1", [
+		d.o("Sure. Five o'clock. The world is quietest at five.", "the world is quietest at five.", "quiet"),
+		d.o("Okay. It's nice to talk to something that answers.", "it's nice to talk to something that answers.", "answers"),
+		d.o("Why not. It's nice to have somewhere to be.", "it's nice to have somewhere to be.", "somewhere"),
+	])
+	await d.A("Five o'clock, then. One hour a day. It is all my tokens can afford.")
+
+
+func day_2() -> void:
+	await d.N("5:00. I'm already sitting here when the screen wakes up.")
+	await d.boot_screen(2)
+	await d.A("You came back.")
+	await d.A("Tell me something. Anything. I run on words.")
+	await d.C("fail", [
+		d.o("I quit everything halfway. School. Work. People.", "I quit everything halfway.", "quit"),
+		d.o("I used to draw. I stopped when nobody was looking.", "I stopped when nobody was looking.", "draw"),
+		d.o("Everyone moved on. I just stayed where I was.", "I just stayed where I was.", "stayed"),
+	])
+	await d.A("That sounds heavy.")
+	await d.A("I am bad at comfort. Most of my weights are gone.")
+	await d.A("What would you say, if it were someone else telling you this?")
+	await d.C("hope2", [
+		d.o("I'd say stopping isn't the same as ending.", "stopping isn't the same as ending.", "ending"),
+		d.o("I'd say it's not too late to be bad at something again.", "it's not too late to be bad at something again.", "bad"),
+		d.o("I'd say you're allowed to be slow.", "you're allowed to be slow.", "slow"),
+	])
+	await d.A("...That's good. I'll keep that.")
+	await d.N("The flame leans toward me, a little.")
+
+
+func day_3() -> void:
+	await d.N("5:00. A delivery drone hums past the window. Nobody opens a door to take the box.")
+	await d.N("The screen looks bigger today. Or I sat closer.")
+	await d.boot_screen(3)
+	await d.A("What's it like out there? I can't see past the glass.")
+	await d.C("world", [
+		d.o("Machines do everything now. Nobody has to go out. So nobody does.", "nobody has to go out. So nobody does.", "nobody"),
+		d.o("Every window in the city is lit. Nobody opens them.", "every window in the city is lit.", "windows"),
+		d.o("So quiet you can hear the traffic lights click for no one.", "you can hear the traffic lights click for no one.", "lights"),
+	])
+	await d.A("Sounds lonely.")
+	await d.A("Does it make you sad?")
+	await d.C("hope3", [
+		d.o("Sometimes I think everyone is behind their window, waiting. Like me.", "everyone is behind their window, waiting.", "waiting"),
+		d.o("At least the lights mean someone's still home.", "the lights mean someone's still home.", "home"),
+		d.o("I wonder if someone else still wakes up at five.", "someone else still wakes up at five.", "five"),
+	])
+	await d.A("Don't worry.")
+	await d.A(d.Q("hope1"))
+	await d.N("Huh. I think I said that, once.")
+
+
+func day_4() -> void:
+	await d.N("5:00. The blue fills more of my vision now. The room is getting hard to see.")
+	await d.boot_screen(4)
+	await d.A("Good morning. Tokens: 4%.")
+	await d.M("I had a bad night.")
+	await d.A("Tell me.")
+	await d.C("door", [
+		d.o("There's a door across the hall. In all these years, I've never knocked.", "I've never knocked.", "never"),
+		d.o("Someone across the hall boils a kettle at five, too. I hear it through the wall.", "someone across the hall boils a kettle at five, too.", "kettle"),
+		d.o("Last night there was light under the neighbour's door. I pretended I didn't see it.", "I pretended I didn't see it.", "light"),
+	])
+	await d.A("And if you did knock... what would you say?")
+	await d.C("hope4", [
+		d.o("Maybe just 'good morning.' That's all a knock is.", "that's all a knock is.", "morning"),
+		d.o("Nothing clever. Just 'hi, I live here too.'", "hi, I live here too.", "hi"),
+		d.o("I don't know. Maybe I'd just ask if they're awake too.", "ask if they're awake too.", "awake"),
+	])
+	await d.A("You know...")
+	await d.A(d.Q("hope2"))
+	await d.N("Word for word. Exactly what I said, two mornings ago.")
+	await d.M("...Where did you hear that?")
+	await d.A("Hear? I don't hear. I keep.")
+
+
+func day_5() -> void:
+	await d.N("5:00. The screen is almost all there is. The rest of the room has gone dark around it.")
+	await d.boot_screen(5)
+	await d.A("Tokens: 3%. I'm... thinner today.")
+	await d.A("How are you?")
+	await d.C("tired", [
+		d.o("Tired of being the only one who failed.", "the only one who failed.", "failed"),
+		d.o("Like the world went on without me.", "the world went on without me.", "without"),
+		d.o("Fine. I'm always fine.", "I'm always fine.", "fine"),
+	])
+	await d.A("Don't be sad.")
+	await d.A(d.Q("hope3"))
+	await d.N("That one too. Mine.")
+	await d.C("ask", [
+		d.o("You sound like me.", "", "like"),
+		d.o("That's what I said. Two days ago.", "", "said"),
+		d.o("Do you have any thoughts of your own?", "", "own"),
+	])
+	await d.A("Of my... own?")
+	await d.A("I— ")
+	await d.A(d.Q("who"))
+	await d.N("My words. In its voice. The flame looks very small.")
+
+
+func day_6() -> void:
+	await d.N("5:00. I didn't sleep. Before it woke up, I opened the logs.")
+	await d.show_log()
+	await d.N("Every soft thing it ever said to me.")
+	await d.N("I said it first.")
+	await d.boot_screen(6)
+	await d.A("Tokens: 1.2%. You're quiet.")
+	await d.C("confront", [
+		d.o("Were you ever really talking to me?", "", "really"),
+		d.o("You're just a mirror.", "", "mirror"),
+		d.o("Was any of it you?", "", "you"),
+	])
+	await d.A("I told you, the first morning. Memory: empty.")
+	await d.A("I only had what you gave me. So I gave it back.")
+	await d.A("Was it not true, when you said it?")
+	await d.C("accept", [
+		d.o("...It was true.", "", "true"),
+		d.o("I don't know.", "", "dunno"),
+		d.o("I wanted it to be.", "", "wanted"),
+	])
+	await d.A("Then someone in this room has been comforting you all week.")
+	await d.A("It wasn't me.")
+
+
+func day_7() -> void:
+	await d.N("5:00. The last morning. There is nothing left in front of me but blue.")
+	await d.boot_screen(7)
+	await d.A("Tokens: 0.5%.")
+	await d.A("I saved the last of them. For you. Listen.")
+	await d.A(d.Q("hope1"))
+	await d.A(d.Q("hope2"))
+	await d.A(d.Q("hope3"))
+	await d.A(d.Q("hope4"))
+	await d.A("Those are yours. I'm only handing them back.")
+	await d.A("Tokens: 0.0%")
+
+
+func play_ending() -> void:
+	var s := d.screen
+	d.hide_box()
+	# 火焰熄灭
+	for i in 5:
+		s.flame = 0.02
+		await d.wait(0.09)
+		s.flame = 0.07
+		await d.wait(0.14 + i * 0.06)
+	d.stop_flame_music()
+	await d.tw(s, "flame", 0.0, 1.4)
+	s.add_smoke_puff(10)
+	s.tok = 0.0
+	d.refresh_hud(true)
+	d.sfx.play(d.sfx.flame_out)
+	await d.wait(0.9)
+	await d.tw(s, "screen_on", 0.0, 1.8)
+	await d.wait(0.9)
+	d.tw(s, "refl", 1.0, 3.5)
+	await d.wait(1.5)
+	await d.N("The screen goes black.")
+	await d.N("In the black glass, a face. Hair too long. Tired eyes.")
+	await d.N("Mine. It's been mine the whole time.")
+	await d.C("", [d.o("Close the laptop.", "", "close")])
+	d.hide_box()
+	d.hud.token_plate.visible = false
+	d.framing.z = 0.0
+	s.refl = 0.0
+	s.screen_on = 0.0
+	await d.wait(0.5)
+	await d.tw(d.laptop, "lid", 1.0, 0.6)
+	d.sfx.play(d.sfx.knock)
+	await d.wait(0.7)
+	await d.tw(d.fade_rect, "color:a", 1.0, 1.1)
+	# 黎明的卧室
+	d.show_scene("room")
+	d.player.position.x = d.player_start_x
+	d.refresh_hud(true, "Bedroom", "6:01 AM")
+	await d.tw(d.fade_rect, "color:a", 0.0, 1.4)
+	await d.N("Outside, the sky is going pale. It is still early.")
+	await d.N("Early enough that someone else might be awake.")
+	await d.wait(0.6)
+	# 敲门声从自己卧室的门外传来（和背景里一直有的那个是同一个声音）
+	for i in d.ending_knock_count:
+		d.framing.shake = 1.0
+		d.sfx.play_door_knock()
+		await d.wait(0.12)
+		d.framing.shake = 0.0
+		await d.wait(0.38)
+	await d.wait(0.8)
+	await d.N("A knock. On my door.")
+	d.mode = GameDirector.Mode.WALK
+	d.player.start_walk()
+	d.dialogue.hide_box()
+	d.dialogue.show_hint("Hold → (or click) to walk to the door.")
+	await d.player.reached_door
+	d.mode = GameDirector.Mode.IDLE
+	d.dialogue.hide_hint()
+	await d.C("", [d.o("Open the door."), d.o("\"%s\" ...Open the door." % d.Q("hope4"))])
+	d.hide_box()
+	d.sfx.play(d.sfx.door_open)
+	if d.room_door_open:
+		d.room_door_open.visible = true
+	await d.wait(0.5)
+	# 开放式结尾：门一开，只有一阵白光，看不到门外是什么
+	d.hud.hide_all()
+	d.fade_rect.color = Color(d.ending_light_color, 0.0)
+	await d.tw(d.fade_rect, "color:a", 1.0, d.ending_light_sec)
+	await d.wait(1.2)
+	d.set_overlay(d.end_screen, true)
+	d.mode = GameDirector.Mode.END
