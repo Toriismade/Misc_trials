@@ -14,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v16";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v17";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -85,6 +85,11 @@ const STORM_BLUR      = 400;   // 门外的模糊（像素），大到认不出�
 const STORM_GRAIN     = 0.45;  // 门外的噪点强度（室内是上面的 GRAIN）
 const STORM_GRAIN_FPS = 30;    // 门外噪点每秒跳动几次（室内是 GRAIN_FPS）
 const STORM_BRIGHTNESS = 0.25; // 门外的亮度（包括噪点）：1 = 和屋内一样亮，0.25 = 很暗，0.1 = 几乎看不见
+// 门外的蓝色滤镜：按明暗把颜色映射成三段蓝（取自参考图：暗部 → 中间调 → 亮部）
+const STORM_TINT       = 1.0;       // 滤镜强度：0 = 不加，1 = 完全变成蓝调
+const STORM_TINT_DARK  = "#030915"; // 暗部：近黑的海军蓝
+const STORM_TINT_MID   = "#224379"; // 中间调：深蓝
+const STORM_TINT_LIGHT = "#6491da"; // 亮部：雾蓝
 const STORM_LOUDNESS  = 3;     // 门外画面原声放大几倍
 const STORM_SOUND     = "storm.wav?v=1"; // 暴风雨声（无缝循环）；?v= 换文件后加 1
 const STORM_VOLUME    = 1.5;   // 暴风雨声的音量
@@ -167,7 +172,17 @@ const uniforms = {
   uStormBlur:   { value: STORM_BLUR },
   uStormGrain:  { value: STORM_GRAIN },
   uStormBright: { value: STORM_BRIGHTNESS },
+  uStormTint:   { value: STORM_TINT },
+  uTint0: { value: hexToVec3(STORM_TINT_DARK) },
+  uTint1: { value: hexToVec3(STORM_TINT_MID) },
+  uTint2: { value: hexToVec3(STORM_TINT_LIGHT) },
 };
+
+// "#224379" → 0~1 的 RGB（直接按屏幕颜色用，不做色彩空间换算，所见即所得）
+function hexToVec3(hex) {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return new THREE.Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
 
 const material = new THREE.ShaderMaterial({
   uniforms,
@@ -188,7 +203,8 @@ const material = new THREE.ShaderMaterial({
     uniform vec2  uCanvas;
     uniform float uFrame, uBase, uEdge, uDither, uGrain;
     uniform float uRepeats, uMirror;
-    uniform float uStorm, uStormReveal, uStormBlur, uStormGrain, uStormBright;
+    uniform float uStorm, uStormReveal, uStormBlur, uStormGrain, uStormBright, uStormTint;
+    uniform vec3  uTint0, uTint1, uTint2;
 
     // 无条纹的随机数（Dave Hoskins "hash without sine"）
     float hash(vec2 p) {
@@ -253,7 +269,16 @@ const material = new THREE.ShaderMaterial({
 
       float a = mix(m, step(hash(seed + 3.1), m), uDither); // 边缘喷雾状颗粒
       col += (hash(seed + 9.1) - 0.5) * (uGrain + uStormGrain * uStorm); // 胶片颗粒，门外变成强烈噪点
-      col = max(col, 0.0) * mix(1.0, uStormBright, uStorm);             // 门外整体压暗（噪点一起暗）
+      col = max(col, 0.0);
+
+      // 门外：蓝色滤镜。按明暗映射成 暗部 → 中间调 → 亮部 三段蓝
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 blue = lum < 0.25
+        ? mix(uTint0, uTint1, lum / 0.25)
+        : mix(uTint1, uTint2, min((lum - 0.25) / 0.30, 1.6));
+      col = mix(col, blue, uStorm * uStormTint);
+
+      col *= mix(1.0, uStormBright, uStorm);                            // 门外整体压暗（噪点一起暗）
       gl_FragColor = vec4(col * a, 1.0);
     }`,
 });

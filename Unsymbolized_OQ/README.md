@@ -31,4 +31,10 @@ Open the page through Live Server, drag to look around, press **D** for debug va
 - Inside the red circle (`SAFE_RADIUS`, 0.6 m): the interior view and sound.
 - Step outside it: the whole world is exposed but blurred and grainy beyond recognition, the sound is several times louder and `storm.wav` plays on top.
 - Tuning: the "安全屋 / 风暴" block at the top of `main.js`.
-- The previous version is kept in `backup_v13/` (open `.../Unsymbolized_OQ/backup_v13/`).
+- Blue filter outside (v17): `STORM_TINT` and the three `STORM_TINT_*` colours in `main.js`.
+
+## Saved versions
+Each backup opens on its own (it uses the video and sound in the main folder):
+- `backup_v13/` — 360° sphere, walkable, before the safe house → `.../Unsymbolized_OQ/backup_v13/`
+- `backup_v16/` — safe house + storm, no blue filter → `.../Unsymbolized_OQ/backup_v16/`
+- Main folder — current version (v17)
