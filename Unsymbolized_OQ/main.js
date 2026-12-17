@@ -3,7 +3,8 @@
 //  观众头部朝向哪里并停留，那里就在黑暗中慢慢"看"出一个模糊的洞。
 //  Quest 2 没有眼动追踪，这里用视野正中（头部朝向）代替视线。
 //
-//  画面：一整圈圆柱形幕布固定在房间里，视频镜像重复铺满 360°，上下是漆黑。
+//  画面：一个包住观众的球幕固定在房间里，视频镜像重复铺满一圈 360°，
+//        上下边缘逐渐模糊、淡进黑暗（头顶和脚下是漆黑）。
 //  观众可以在 Quest 的活动范围内走动：往哪边走，就离那边的画面更近。
 //  所有以"像素"为单位的参数，都按"笔记本屏幕上的像素"理解：
 //  站在中心时每度视角 PX_PER_DEGREE 像素，所以洞的大小、凝视范围在头显里的感觉和电脑上一致。
@@ -13,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v12";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v13";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -44,12 +45,15 @@ const GRAIN         = 0.06;  // 胶片颗粒强度
 const GRAIN_FPS     = 12;    // 颗粒每秒变化几次
 
 // ---------- VR 空间（全环绕 + 固定在房间里） ----------
-const ROOM_RADIUS    = 2.5;  // 一圈幕布的半径（米）= 站在中心时离画面多远。走过去最近能到你活动范围的边缘。
+const ROOM_RADIUS    = 2.5;  // 球幕的半径（米）= 站在中心时离画面多远。走过去最近能到你活动范围的边缘。
                              // 建议和 Quest 设置的活动范围差不多大；太大走不近，太小会穿过画面
 const PANEL_CENTER_Y = 1.6;  // 画面中心离地面多高（米），大约是站立时眼睛的高度
 const VIDEO_REPEATS  = 4;    // 视频在一圈里放几份：4 = 每份 90°，2 = 每份 180°（画面更高更大，也更糊）
                              // 开镜像时必须是偶数，首尾才能接上
 const VIDEO_MIRROR   = true; // 相邻两份左右镜像，接缝处画面是连续的；false = 直接重复（接缝会有断口）
+const VIDEO_V_SCALE  = 1.0;  // 视频竖向拉伸：1 = 按原比例（每份 90° 宽时约 50° 高）；1.5 = 更高，盖住更多头顶和脚下
+const EDGE_FADE_DEG  = 12;   // 画面上下边缘多少度内逐渐变淡，融进黑暗（越大过渡越柔）
+const EDGE_BLUR      = 80;   // 上下边缘额外的模糊（像素），越大越像雾
 const PX_PER_DEGREE  = 30;   // 每度视角相当于笔记本上多少像素（让上面的像素参数在 VR 里保持同样的大小感）
 const MAX_HOLES     = 32;    // 同时存在的洞最多几个（着色器限制）
 
@@ -73,8 +77,9 @@ const DISTANCE_ROLLOFF = 1;  // 走近洞时声音变大的程度：0 = 不变�
 // ---------- 由上面推算出的尺寸 ----------
 const THETA = Math.PI * 2;                    // 一整圈
 const VW = 360 * PX_PER_DEGREE;               // 虚拟画布宽度（像素），绕一圈首尾相接
-let VH = VW / (VIDEO_REPEATS * 16 / 9);       // 虚拟画布高度，视频加载后按真实比例更新
-let PANEL_H = (ROOM_RADIUS * THETA) / (VIDEO_REPEATS * 16 / 9); // 幕布高度（米）
+// 画面竖向覆盖多少（弧度）：按视频比例算，再乘竖向拉伸。视频加载后按真实比例更新
+let LAT_SPAN = (THETA / VIDEO_REPEATS) / (16 / 9) * VIDEO_V_SCALE;
+let VH = THREE.MathUtils.radToDeg(LAT_SPAN) * PX_PER_DEGREE; // 虚拟画布高度（像素）
 
 // 水平方向绕一圈：两点之间走"近的那一边"的距离，以及把坐标折回 0~VW
 const wrapDX = (dx) => dx - VW * Math.round(dx / VW);
@@ -130,8 +135,9 @@ const uniforms = {
   uVideo:  { value: videoTex },
   uHoles:  { value: Array.from({ length: MAX_HOLES }, () => new THREE.Vector3()) },
   uCount:  { value: 0 },
-  uTheta:  { value: THETA },
-  uPanelH: { value: PANEL_H },
+  uLatSpan:{ value: LAT_SPAN },
+  uFadeV:  { value: EDGE_FADE_DEG / THREE.MathUtils.radToDeg(LAT_SPAN) }, // 渐隐区占画面高度的比例
+  uEdgeBlur:{ value: EDGE_BLUR },
   uCanvas: { value: new THREE.Vector2(VW, VH) },
   uHoleR:  { value: HOLE_RADIUS },
   uFrame:  { value: 0 },
@@ -158,7 +164,7 @@ const material = new THREE.ShaderMaterial({
     uniform sampler2D uVideo;
     uniform vec3  uHoles[MAX_HOLES];   // (x, y, open)，虚拟画布像素
     uniform int   uCount;
-    uniform float uTheta, uPanelH, uHoleR;
+    uniform float uLatSpan, uFadeV, uEdgeBlur, uHoleR;
     uniform vec2  uCanvas;
     uniform float uFrame, uBase, uEdge, uDither, uGrain;
     uniform float uRepeats, uMirror;
@@ -204,17 +210,22 @@ const material = new THREE.ShaderMaterial({
     }
 
     void main() {
-      // 幕布上的位置 → 虚拟画布像素（x 向右，y 向下）
-      float u = 0.5 + atan(vPos.x, -vPos.z) / uTheta;
-      float v = 0.5 - vPos.y / uPanelH;
+      // 球幕上的位置 → 经度 / 纬度 → 虚拟画布像素（x 向右，y 向下）
+      vec3 n = normalize(vPos);
+      float u = 0.5 + atan(n.x, -n.z) / 6.2831853;
+      float v = 0.5 - asin(clamp(n.y, -1.0, 1.0)) / uLatSpan;
+      if (v < 0.0 || v > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
       vec2 P = vec2(u, v) * uCanvas;
 
-      float m = reveal(P);
+      // 上下边缘渐隐：越靠近画面的上边 / 下边越淡，融进黑暗
+      float edge = smoothstep(0.0, uFadeV, v) * smoothstep(0.0, uFadeV, 1.0 - v);
+      float m = reveal(P) * edge;
       if (m < 0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
 
       // 随机数固定在幕布上（不跟屏幕像素走），两只眼睛看到同样的颗粒，不会闪烁
       vec2 seed = floor(P / 1.5) + uFrame * vec2(37.0, 17.0);
-      float sigma = uBase + uEdge * (1.0 - m);     // 越靠边缘，泼溅越远
+      float sigma = uBase + uEdge * (1.0 - m)      // 越靠洞的边缘，泼溅越远
+                  + uEdgeBlur * (1.0 - edge);      // 越靠画面上下边缘，越模糊
       vec3 col = 0.5 * (video(P + gauss(seed) * sigma) + video(P + gauss(seed + 7.3) * sigma));
 
       float a = mix(m, step(hash(seed + 3.1), m), uDither); // 边缘喷雾状颗粒
@@ -226,20 +237,26 @@ const material = new THREE.ShaderMaterial({
 let panel = null;
 function buildPanel() {
   if (panel) { scene.remove(panel); panel.geometry.dispose(); }
-  const geo = new THREE.CylinderGeometry(ROOM_RADIUS, ROOM_RADIUS, PANEL_H, 256, 1, true); // 一整圈，上下开口
+  // 球幕只做有画面的那一圈"腰带"（头顶和脚下本来就是黑的，不用画，省性能）
+  const geo = new THREE.SphereGeometry(
+    ROOM_RADIUS, 128, 48,
+    0, THETA,                                   // 水平一整圈
+    Math.PI / 2 - LAT_SPAN / 2, LAT_SPAN        // 竖向：以眼睛高度为中心的一段
+  );
   panel = new THREE.Mesh(geo, material);
-  panel.position.y = PANEL_CENTER_Y; // 固定在房间里：圆心 = 开始时站的位置，高度 = 眼睛高度
+  panel.position.y = PANEL_CENTER_Y; // 固定在房间里：球心 = 开始时站的位置，高度 = 眼睛高度
   scene.add(panel);
 }
 buildPanel();
 
-// 视频加载后，按真实宽高比调整幕布高度
+// 视频加载后，按真实宽高比调整画面高度
 video.addEventListener("loadedmetadata", () => {
   const aspect = video.videoWidth / video.videoHeight;
-  VH = VW / (VIDEO_REPEATS * aspect);
-  PANEL_H = (ROOM_RADIUS * THETA) / (VIDEO_REPEATS * aspect);
+  LAT_SPAN = Math.min((THETA / VIDEO_REPEATS) / aspect * VIDEO_V_SCALE, Math.PI * 0.95);
+  VH = THREE.MathUtils.radToDeg(LAT_SPAN) * PX_PER_DEGREE;
   uniforms.uCanvas.value.set(VW, VH);
-  uniforms.uPanelH.value = PANEL_H;
+  uniforms.uLatSpan.value = LAT_SPAN;
+  uniforms.uFadeV.value = EDGE_FADE_DEG / THREE.MathUtils.radToDeg(LAT_SPAN);
   buildPanel();
 });
 
@@ -256,18 +273,18 @@ function headTarget() {
   cam.getWorldPosition(_pos);
   cam.getWorldDirection(_dir);
 
-  // 射线与圆柱面 x² + z² = R² 求交（观众在圆柱内部任意位置都适用，取正根）
-  const a = _dir.x * _dir.x + _dir.z * _dir.z;
-  if (a < 1e-4) return null; // 正上方 / 正下方
-  const b = 2 * (_pos.x * _dir.x + _pos.z * _dir.z);
-  const c = _pos.x * _pos.x + _pos.z * _pos.z - ROOM_RADIUS * ROOM_RADIUS;
-  const disc = b * b - 4 * a * c;
+  // 射线与球面求交（球心在房间中心、眼睛高度；观众在球内任意位置都适用，取正根）
+  const ox = _pos.x, oy = _pos.y - PANEL_CENTER_Y, oz = _pos.z;
+  const b = ox * _dir.x + oy * _dir.y + oz * _dir.z;
+  const c = ox * ox + oy * oy + oz * oz - ROOM_RADIUS * ROOM_RADIUS;
+  const disc = b * b - c;
   if (disc < 0) return null;
-  const t = (-b + Math.sqrt(disc)) / (2 * a);
-  const hx = _pos.x + _dir.x * t, hy = _pos.y + _dir.y * t, hz = _pos.z + _dir.z * t;
+  const t = -b + Math.sqrt(disc);
+  const hx = ox + _dir.x * t, hy = oy + _dir.y * t, hz = oz + _dir.z * t; // 相对球心
 
-  const u = 0.5 + Math.atan2(hx, -hz) / THETA;       // 一整圈，水平方向总在幕布上
-  const v = 0.5 - (hy - PANEL_CENTER_Y) / PANEL_H;
+  const u = 0.5 + Math.atan2(hx, -hz) / THETA;                          // 经度：一整圈
+  const lat = Math.asin(THREE.MathUtils.clamp(hy / ROOM_RADIUS, -1, 1)); // 纬度
+  const v = 0.5 - lat / LAT_SPAN;
   headPoint = { x: u * VW, y: v * VH };
   if (v < 0 || v > 1) return null; // 看着幕布上方或下方的黑暗
   return { x: u * VW, y: v * VH };
@@ -443,13 +460,14 @@ function makeImpulse(seconds) {
   return buf;
 }
 
-// 洞在虚拟画布上的位置 → 房间里的 3D 坐标（米）
+// 洞在虚拟画布上的位置 → 球幕上的 3D 坐标（米）
 function holeTo3D(h) {
-  const phi = (h.x / VW - 0.5) * THETA;
+  const lon = (h.x / VW - 0.5) * THETA;
+  const lat = (0.5 - h.y / VH) * LAT_SPAN;
   return [
-    ROOM_RADIUS * Math.sin(phi),
-    (0.5 - h.y / VH) * PANEL_H + PANEL_CENTER_Y,
-    -ROOM_RADIUS * Math.cos(phi),
+    ROOM_RADIUS * Math.cos(lat) * Math.sin(lon),
+    ROOM_RADIUS * Math.sin(lat) + PANEL_CENTER_Y,
+    -ROOM_RADIUS * Math.cos(lat) * Math.cos(lon),
   ];
 }
 
