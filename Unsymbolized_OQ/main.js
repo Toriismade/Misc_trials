@@ -14,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v20";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v21";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -77,8 +77,8 @@ const DISTANCE_ROLLOFF = 1;  // 走近洞时声音变大的程度：0 = 不变�
 // ---------- 安全屋 / 风暴 ----------
 // 红圈以按 Enter VR 时站的位置为圆心。圈内 = 安全屋（室内景象和声音）；
 // 走出红圈 = 离开安全屋，进入风雨飘摇的世界。蓝圈是 Quest 的活动范围，在头显里设置，不在这里。
-const SAFE_RADIUS     = 1.0;   // 红圈半径（米，原来 0.6）。要比 Quest 活动范围小，留出能走出去的空间
-const SAFE_TRANSITION = 0.2;   // 跨过红圈时逐渐变化的宽度（米）：红圈内外各 0.1 米
+const SAFE_RADIUS     = 0.6;   // 红圈半径（米）。圈内完全是屋内，不会被风暴影响。要比 Quest 活动范围小，留出能走出去的空间
+const SAFE_TRANSITION = 0.2;   // 跨出红圈后，再走多远（米）变成完全的风暴。风暴只在红圈外开始，圈内不受影响
 const STORM_SMOOTH    = 0.6;   // 变化在时间上再平滑多少秒，避免站在线上来回闪
 const STORM_REVEAL    = 1.0;   // 门外整个世界露出多少：1 = 全部露出（没有墙了）；0 = 仍然只露出看开的洞
 const STORM_BLUR      = 400;   // 门外的模糊（像素），大到认不出景色
@@ -459,9 +459,8 @@ const _sp = new THREE.Vector3();
 function updateStorm(dt, now) {
   (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_sp);
   distFromCenter = Math.hypot(_sp.x, _sp.z);
-  let target = THREE.MathUtils.smoothstep(
-    distFromCenter, SAFE_RADIUS - SAFE_TRANSITION / 2, SAFE_RADIUS + SAFE_TRANSITION / 2
-  );
+  // 红圈以内一点都不受影响；跨出红圈后在 SAFE_TRANSITION 米内逐渐变成完全的风暴
+  let target = THREE.MathUtils.smoothstep(distFromCenter, SAFE_RADIUS, SAFE_RADIUS + SAFE_TRANSITION);
   if (now < readyAt) target = 0; // 开场等待时不触发
   const f = 1 - Math.exp(-(dt / 1000) / (STORM_SMOOTH / 3)); // 帧率无关的时间平滑
   storm += (target - storm) * f;
