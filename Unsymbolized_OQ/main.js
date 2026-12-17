@@ -14,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v13";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v14";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -73,6 +73,20 @@ const SPATIAL_VOICES = 6;    // 同时有方向的洞最多几个（取开得最
 const REVERB_MIX     = 0.5;  // 混响比例：0 = 干声，0.5 = 很空旷
 const REVERB_TIME    = 3.0;  // 混响长度（秒），越长空间越大
 const DISTANCE_ROLLOFF = 1;  // 走近洞时声音变大的程度：0 = 不变；1 = 自然（距离减半约大一倍）；2 = 更夸张
+
+// ---------- 安全屋 / 风暴 ----------
+// 红圈以按 Enter VR 时站的位置为圆心。圈内 = 安全屋（室内景象和声音）；
+// 走出红圈 = 离开安全屋，进入风雨飘摇的世界。蓝圈是 Quest 的活动范围，在头显里设置，不在这里。
+const SAFE_RADIUS     = 0.6;   // 红圈半径（米）。要比 Quest 活动范围小，留出能走出去的空间
+const SAFE_TRANSITION = 0.2;   // 跨过红圈时逐渐变化的宽度（米）：红圈内外各 0.1 米
+const STORM_SMOOTH    = 0.6;   // 变化在时间上再平滑多少秒，避免站在线上来回闪
+const STORM_REVEAL    = 1.0;   // 门外整个世界露出多少：1 = 全部露出（没有墙了）；0 = 仍然只露出看开的洞
+const STORM_BLUR      = 400;   // 门外的模糊（像素），大到认不出景色
+const STORM_GRAIN     = 0.45;  // 门外的噪点强度（室内是上面的 GRAIN）
+const STORM_GRAIN_FPS = 30;    // 门外噪点每秒跳动几次（室内是 GRAIN_FPS）
+const STORM_LOUDNESS  = 3;     // 门外画面原声放大几倍
+const STORM_SOUND     = "storm.wav?v=1"; // 暴风雨声（无缝循环）；?v= 换文件后加 1
+const STORM_VOLUME    = 1.5;   // 暴风雨声的音量
 
 // ---------- 由上面推算出的尺寸 ----------
 const THETA = Math.PI * 2;                    // 一整圈
@@ -147,6 +161,10 @@ const uniforms = {
   uGrain:  { value: GRAIN },
   uRepeats:{ value: VIDEO_REPEATS },
   uMirror: { value: VIDEO_MIRROR ? 1 : 0 },
+  uStorm:  { value: 0 },                // 0 = 安全屋内，1 = 门外
+  uStormReveal: { value: STORM_REVEAL },
+  uStormBlur:   { value: STORM_BLUR },
+  uStormGrain:  { value: STORM_GRAIN },
 };
 
 const material = new THREE.ShaderMaterial({
@@ -168,6 +186,7 @@ const material = new THREE.ShaderMaterial({
     uniform vec2  uCanvas;
     uniform float uFrame, uBase, uEdge, uDither, uGrain;
     uniform float uRepeats, uMirror;
+    uniform float uStorm, uStormReveal, uStormBlur, uStormGrain;
 
     // 无条纹的随机数（Dave Hoskins "hash without sine"）
     float hash(vec2 p) {
@@ -219,17 +238,19 @@ const material = new THREE.ShaderMaterial({
 
       // 上下边缘渐隐：越靠近画面的上边 / 下边越淡，融进黑暗
       float edge = smoothstep(0.0, uFadeV, v) * smoothstep(0.0, uFadeV, 1.0 - v);
-      float m = reveal(P) * edge;
+      // 门外：整个世界都露出来（没有墙了）
+      float m = max(reveal(P), uStorm * uStormReveal) * edge;
       if (m < 0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
 
       // 随机数固定在幕布上（不跟屏幕像素走），两只眼睛看到同样的颗粒，不会闪烁
       vec2 seed = floor(P / 1.5) + uFrame * vec2(37.0, 17.0);
       float sigma = uBase + uEdge * (1.0 - m)      // 越靠洞的边缘，泼溅越远
-                  + uEdgeBlur * (1.0 - edge);      // 越靠画面上下边缘，越模糊
+                  + uEdgeBlur * (1.0 - edge)       // 越靠画面上下边缘，越模糊
+                  + uStormBlur * uStorm;           // 门外：模糊到认不出景色
       vec3 col = 0.5 * (video(P + gauss(seed) * sigma) + video(P + gauss(seed + 7.3) * sigma));
 
       float a = mix(m, step(hash(seed + 3.1), m), uDither); // 边缘喷雾状颗粒
-      col += (hash(seed + 9.1) - 0.5) * uGrain;              // 胶片颗粒
+      col += (hash(seed + 9.1) - 0.5) * (uGrain + uStormGrain * uStorm); // 胶片颗粒，门外变成强烈噪点
       gl_FragColor = vec4(col * a, 1.0);
     }`,
 });
@@ -386,13 +407,56 @@ function measureReveal() {
 function updateVolume() {
   let target = 0;
   if (audioUnlocked) {
-    const v = Math.min(1, Math.max(0, revealAmount * VOLUME_GAIN));
+    // 门外整个世界都露出来了，按"露出的比例"算的音量也跟着变大
+    const shown = revealAmount + (1 - revealAmount) * storm * STORM_REVEAL;
+    const v = Math.min(1, Math.max(0, shown * VOLUME_GAIN));
     target = Math.pow(v, VOLUME_CURVE) * MAX_VOLUME;
   }
   currentVolume += (target - currentVolume) * VOLUME_SMOOTH;
   if (currentVolume < 0.001) currentVolume = 0;
-  if (gainNode) gainNode.gain.value = currentVolume * BOOST;
-  else video.volume = Math.min(1, currentVolume);
+  const loud = 1 + storm * (STORM_LOUDNESS - 1); // 门外：原声放大几倍
+  if (gainNode) gainNode.gain.value = currentVolume * BOOST * loud;
+  else video.volume = Math.min(1, currentVolume * loud);
+  if (stormGain) stormGain.gain.value = storm * STORM_VOLUME;
+}
+
+// =====================================================
+//  安全屋 / 风暴：离起点多远 → 0（屋内）~ 1（门外）
+// =====================================================
+let storm = 0;
+let stormGain = null;
+let distFromCenter = 0;
+const _sp = new THREE.Vector3();
+
+function updateStorm(dt, now) {
+  (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_sp);
+  distFromCenter = Math.hypot(_sp.x, _sp.z);
+  let target = THREE.MathUtils.smoothstep(
+    distFromCenter, SAFE_RADIUS - SAFE_TRANSITION / 2, SAFE_RADIUS + SAFE_TRANSITION / 2
+  );
+  if (now < readyAt) target = 0; // 开场等待时不触发
+  const f = 1 - Math.exp(-(dt / 1000) / (STORM_SMOOTH / 3)); // 帧率无关的时间平滑
+  storm += (target - storm) * f;
+  if (storm < 0.001) storm = 0;
+  uniforms.uStorm.value = storm;
+}
+
+// 暴风雨声：用缓冲循环播放，接缝处精确到采样，不会有空隙
+function loadStormSound(limiter) {
+  stormGain = audioCtx.createGain();
+  stormGain.gain.value = 0;
+  stormGain.connect(limiter);
+  fetch(STORM_SOUND)
+    .then((r) => r.arrayBuffer())
+    .then((data) => audioCtx.decodeAudioData(data))
+    .then((buf) => {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(stormGain);
+      src.start();
+    })
+    .catch((e) => (audioError = "storm sound: " + e));
 }
 
 // =====================================================
@@ -417,6 +481,7 @@ function buildAudioGraph(source) {
   limiter.attack.value = 0.003;
   limiter.release.value = 0.25;
   limiter.connect(audioCtx.destination);
+  loadStormSound(limiter); // 门外的暴风雨声，平时音量为 0
 
   // 干声 + 混响
   const dry = audioCtx.createGain();
@@ -653,8 +718,8 @@ function debugLines() {
     `reveal: ${(revealAmount * 100).toFixed(1)}%   volume: ${currentVolume.toFixed(2)}   ` +
       `gain: ${gainNode ? gainNode.gain.value.toFixed(2) : "off"}   ` +
       `voices: ${voiceOwner.filter(Boolean).length}/${SPATIAL_VOICES}`,
-    `position: ${_dp.x.toFixed(2)}, ${_dp.y.toFixed(2)}, ${_dp.z.toFixed(2)} m   ` +
-      `from center: ${Math.hypot(_dp.x, _dp.z).toFixed(2)} / ${ROOM_RADIUS} m`,
+    `from center: ${distFromCenter.toFixed(2)} m   red circle: ${SAFE_RADIUS} m   ` +
+      `${storm < 0.5 ? "INSIDE (safe house)" : "OUTSIDE (storm)"}  storm: ${storm.toFixed(2)}`,
     audioError ? `error: ${audioError.slice(0, 80)}` : "",
   ];
 }
@@ -699,6 +764,7 @@ function drawHud() {
 let lastTime = performance.now();
 let frame = 0;
 let fps = 0;            // 实际帧率（Quest 2 应该是 72 左右，明显低于这个就是在掉帧）
+let grainClock = 0;     // 颗粒的"时钟"，速度随屋内 / 门外变化，不会跳
 
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -708,6 +774,7 @@ renderer.setAnimationLoop(() => {
   if (dt > 0) fps += (1000 / dt - fps) * 0.05;
 
   desktopWalk(Math.min(dt, 100));
+  updateStorm(Math.min(dt, 100), now);
   updateFixation(updateGaze(k), now);
   updateHoles(k);
 
@@ -715,7 +782,9 @@ renderer.setAnimationLoop(() => {
   updateVolume();
   updateSpatial();
 
-  uniforms.uFrame.value = Math.floor((now / 1000) * GRAIN_FPS) % 1000;
+  const grainFps = GRAIN_FPS + (STORM_GRAIN_FPS - GRAIN_FPS) * storm; // 门外噪点跳得更快
+  grainClock += (dt / 1000) * grainFps;
+  uniforms.uFrame.value = Math.floor(grainClock) % 1000;
   if (showDebug) drawDebug();
   if (VR_DEBUG && frame % 10 === 0) drawHud();
 

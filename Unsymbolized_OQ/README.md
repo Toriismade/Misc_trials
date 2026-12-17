@@ -25,3 +25,10 @@ Open the page through Live Server, drag to look around, press **D** for debug va
 - `PANEL_ANGLE` (150): how many degrees the screen wraps around the viewer
 - `PX_PER_DEGREE` (30): scales all pixel parameters (hole size, fixation radius) into VR
 - All other parameters are the same as the laptop version.
+
+## Safe house / storm (v14)
+- Stand in the middle of the Quest play area before pressing **Enter VR**: that spot is the centre of the safe house.
+- Inside the red circle (`SAFE_RADIUS`, 0.6 m): the interior view and sound.
+- Step outside it: the whole world is exposed but blurred and grainy beyond recognition, the sound is several times louder and `storm.wav` plays on top.
+- Tuning: the "安全屋 / 风暴" block at the top of `main.js`.
+- The previous version is kept in `backup_v13/` (open `.../Unsymbolized_OQ/backup_v13/`).
