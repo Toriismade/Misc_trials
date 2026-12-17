@@ -14,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v17";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v19";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -84,9 +84,9 @@ const STORM_REVEAL    = 1.0;   // 门外整个世界露出多少：1 = 全部露
 const STORM_BLUR      = 400;   // 门外的模糊（像素），大到认不出景色
 const STORM_GRAIN     = 0.45;  // 门外的噪点强度（室内是上面的 GRAIN）
 const STORM_GRAIN_FPS = 30;    // 门外噪点每秒跳动几次（室内是 GRAIN_FPS）
-const STORM_BRIGHTNESS = 0.25; // 门外的亮度（包括噪点）：1 = 和屋内一样亮，0.25 = 很暗，0.1 = 几乎看不见
+const STORM_BRIGHTNESS = 0.4;  // 门外的亮度（包括噪点）：1 = 和屋内一样亮，0.25 = 很暗，0.1 = 几乎看不见
 // 门外的蓝色滤镜：按明暗把颜色映射成三段蓝（取自参考图：暗部 → 中间调 → 亮部）
-const STORM_TINT       = 1.0;       // 滤镜强度：0 = 不加，1 = 完全变成蓝调
+const STORM_TINT       = 0.6;       // 滤镜强度：0 = 不加，1 = 完全变成蓝调（原来 1.0）
 const STORM_TINT_DARK  = "#030915"; // 暗部：近黑的海军蓝
 const STORM_TINT_MID   = "#224379"; // 中间调：深蓝
 const STORM_TINT_LIGHT = "#6491da"; // 亮部：雾蓝
