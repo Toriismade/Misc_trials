@@ -14,7 +14,7 @@
 import * as THREE from "three";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
-const VERSION = "v14";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
+const VERSION = "v16";        // 每次修改后加 1，调试面板里能看到头显跑的是不是最新版
 
 // ---------- 可调参数（沿用电脑版，已调好，勿改） ----------
 const HOLE_RADIUS   = 900;   // 洞完全张开时的半径（像素）
@@ -45,7 +45,7 @@ const GRAIN         = 0.06;  // 胶片颗粒强度
 const GRAIN_FPS     = 12;    // 颗粒每秒变化几次
 
 // ---------- VR 空间（全环绕 + 固定在房间里） ----------
-const ROOM_RADIUS    = 2.5;  // 球幕的半径（米）= 站在中心时离画面多远。走过去最近能到你活动范围的边缘。
+const ROOM_RADIUS    = 1.8;  // 球幕的半径（米）= 站在中心时离画面多远（原来 2.5）。越小画面感觉越近；建议不小于 1.2，太近看久了眼睛累
                              // 建议和 Quest 设置的活动范围差不多大；太大走不近，太小会穿过画面
 const PANEL_CENTER_Y = 1.6;  // 画面中心离地面多高（米），大约是站立时眼睛的高度
 const VIDEO_REPEATS  = 4;    // 视频在一圈里放几份：4 = 每份 90°，2 = 每份 180°（画面更高更大，也更糊）
@@ -84,6 +84,7 @@ const STORM_REVEAL    = 1.0;   // 门外整个世界露出多少：1 = 全部露
 const STORM_BLUR      = 400;   // 门外的模糊（像素），大到认不出景色
 const STORM_GRAIN     = 0.45;  // 门外的噪点强度（室内是上面的 GRAIN）
 const STORM_GRAIN_FPS = 30;    // 门外噪点每秒跳动几次（室内是 GRAIN_FPS）
+const STORM_BRIGHTNESS = 0.25; // 门外的亮度（包括噪点）：1 = 和屋内一样亮，0.25 = 很暗，0.1 = 几乎看不见
 const STORM_LOUDNESS  = 3;     // 门外画面原声放大几倍
 const STORM_SOUND     = "storm.wav?v=1"; // 暴风雨声（无缝循环）；?v= 换文件后加 1
 const STORM_VOLUME    = 1.5;   // 暴风雨声的音量
@@ -165,6 +166,7 @@ const uniforms = {
   uStormReveal: { value: STORM_REVEAL },
   uStormBlur:   { value: STORM_BLUR },
   uStormGrain:  { value: STORM_GRAIN },
+  uStormBright: { value: STORM_BRIGHTNESS },
 };
 
 const material = new THREE.ShaderMaterial({
@@ -186,7 +188,7 @@ const material = new THREE.ShaderMaterial({
     uniform vec2  uCanvas;
     uniform float uFrame, uBase, uEdge, uDither, uGrain;
     uniform float uRepeats, uMirror;
-    uniform float uStorm, uStormReveal, uStormBlur, uStormGrain;
+    uniform float uStorm, uStormReveal, uStormBlur, uStormGrain, uStormBright;
 
     // 无条纹的随机数（Dave Hoskins "hash without sine"）
     float hash(vec2 p) {
@@ -251,6 +253,7 @@ const material = new THREE.ShaderMaterial({
 
       float a = mix(m, step(hash(seed + 3.1), m), uDither); // 边缘喷雾状颗粒
       col += (hash(seed + 9.1) - 0.5) * (uGrain + uStormGrain * uStorm); // 胶片颗粒，门外变成强烈噪点
+      col = max(col, 0.0) * mix(1.0, uStormBright, uStorm);             // 门外整体压暗（噪点一起暗）
       gl_FragColor = vec4(col * a, 1.0);
     }`,
 });
